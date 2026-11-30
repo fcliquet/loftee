@@ -13,7 +13,10 @@ Roadmap for loftee, written 2026-11-30 before any code. Each phase ends at a gat
 
 ## Phase 1: specification and oracle
 
-- [ ] Turn [LOFTEE v1 rules](RULES.md) into test cases (T1), one per rule and branch
+- [x] T1 seeds: real oracle rows for each rule branch, per strand and variant class (`oracle/golden/t1_seeds.tsv`, `oracle/t1_seeds.py`); the hand-built cases for branches no real row reaches (EXON_INTRON_UNDEF) come with the code in phase 2 (2026-11-30)
+- [x] Golden format: compact LoF rows, LOFTEE inputs and transcript geometry per run, gzipped in `oracle/golden/` (a few MB); full outputs stay local in `data/` (2026-11-30)
+- [x] ANC_ALLELE targets: 818 genome-wide splice SNVs restoring the ancestral base, all 867 LoF rows `LC ANC_ALLELE` (2026-11-30)
+- [x] `check_complete_cds:true` upstream flags every multi-exon stop/frameshift `INCOMPLETE_CDS` (170 of 170, no tag on any): upstream bug, handled by the `complete-cds` fix (2026-11-30)
 - [x] Oracle container: `loftee-oracle:vep115-grch38` (VEP 115 + LOFTEE `grch38` + samtools off PATH); settings `deployed` and `corrected` (`oracle/vep/`, 2026-11-30)
 - [x] Perl harness: `oracle/gerp/gerp_probe.pl` (GERP), and `oracle/vep/LoFProbe.pm`, a VEP plugin that records every Ensembl field LOFTEE reads (2026-11-30)
 - [x] bigWig summary path: exact below 80 bp, zoom levels above; reversed intervals swapped; no data counts 0 (`oracle/gerp/README.md`, 2026-11-30)
@@ -21,7 +24,7 @@ Roadmap for loftee, written 2026-11-30 before any code. Each phase ends at a gat
 - [x] Remaining open points: `cds_end` and slice start for indels (in docs/RULES.md); VEP renames `chr21` to `21` before plugins (2026-11-30)
 - [x] First T2 panel: 24 chr21/22 transcripts, 150,260 variants, 161,718 LoF transcript rows, both settings (identical but for 1 `ANC_ALLELE`) (2026-11-30)
 - [ ] Larger T2 panel (~500 edge-case transcripts genome-wide, full cache now copied) and T4 (all of chr21–22); decide where golden outputs live (113 MB VCF + 449 MB probe per run: not in git)
-- [ ] ANC_ALLELE in ghfc-ngs: image `fcliquet/ensembl-vep:release_115.0-samtools` pushed, PR bourgeron-lab/ghfc-ngs#73 open (2026-11-30); done when merged
+- [x] ANC_ALLELE in ghfc-ngs: VEP image with samtools, bourgeron-lab/ghfc-ngs#73 merged (2026-11-30)
 
 ## Phase 2: core GRCh38, Mode A (VEP input)
 

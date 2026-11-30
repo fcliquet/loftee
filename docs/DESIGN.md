@@ -67,7 +67,7 @@ Two kinds of choice are kept apart:
 | `nagnag-strand` | the 9-bp context is cached on the variant with the first transcript's strand, and reused for the others | each transcript's strand | `LoF.pm:489–493` |
 | `phylocsf-flag` | `PHYLOCSF_TOO_SHORT` written in `LoF_info` | written in `LoF_flags`, like the other PHYLOCSF flags | #97 |
 | `phylocsf-exon-match` | looked up by (unversioned transcript, exon *number*), so a transcript newer than the table gets nothing, and a renumbered one gets the wrong exon | by transcript and exon **coordinates** (the table has chrom/start/stop), falling back to number. Gives scores to transcripts whose exon is unchanged | 419 of 2,999 rows `PHYLOCSF_TOO_SHORT` in production |
-| `complete-cds` | `INCOMPLETE_CDS` off by default, because it needed the Ensembl database | on when the transcript models carry `cds_start_NF`/`cds_end_NF` (GTF tags, or fastVEP's models). If they don't, a warning, and the filter stays off | README `check_complete_cds` |
+| `complete-cds` | `INCOMPLETE_CDS` off by default; when turned on it fires on **every** multi-exon stop/frameshift, because it tests `defined` on an always-defined array reference | on, testing the real `cds_start_NF`/`cds_end_NF` tags of the transcript models (GTF tags, or fastVEP's models). If they are not available, a warning, and the filter stays off | `LoF.pm:427–430`; oracle: 170 of 170 rows flagged, no tag on any |
 | `options` | `key:value` parsing drops values containing `:`, and the string `false` counts as true for `use_gerp_end_trunc` | real booleans and paths | `LoF.pm:67–72, 240` |
 
 ### Not changed by default (design choices, not bugs)

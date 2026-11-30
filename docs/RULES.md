@@ -35,7 +35,7 @@ The order of `@filters`, `@flags` and `@info` is the order of the code, and the 
 | 6 | `NO_EXON_NUMBER` | flag | GERP mode and no `exon_number` | 255–257 |
 | 7 | `EXON_INTRON_UNDEF` | filter | `other_lof`, `exon_number` set but… `!defined(exon_number)`: unreachable inside this branch, kept for fidelity | 262–264, 433–436 |
 | 8 | `SINGLE_EXON` | flag | `other_lof` and total exons == 1 | 265–266, 455–459 |
-| 9 | `INCOMPLETE_CDS` | filter | `check_complete_cds` true and transcript has `cds_start_NF` or `cds_end_NF` | 268–270, 423–431 |
+| 9 | `INCOMPLETE_CDS` | filter | `check_complete_cds` true and transcript has `cds_start_NF` or `cds_end_NF` | 268–270, 423–431. **Upstream bug**: `get_all_Attributes` returns an array reference, always defined, so with `check_complete_cds:true` every multi-exon stop-gained/frameshift row gets `INCOMPLETE_CDS` (oracle: 170 of 170 rows, none of whose transcripts has the tag; `oracle/golden/smoke_complete_cds.lof.tsv.gz`) |
 | 10 | `PHYLOCSF_TOO_SHORT` | **info** (not a flag, upstream #97) | `conservation_file` set and no row for (transcript, exon) | 274–278 |
 | 11 | `ANN_ORF:<s>`, `MAX_ORF:<m>` | info | row found | 279–280 |
 | 12 | `PHYLOCSF_UNLIKELY_ORF` / `PHYLOCSF_WEAK` | flag | `s < 0`: UNLIKELY if `m > 0`, else WEAK | 281–284 |
@@ -71,7 +71,7 @@ The intronic block (13–19) runs for **every** LoF with an `intron_number`, not
   These are genomic tests, so an intronic splice variant in a UTR intron is "UTR".
 - **Intron motif** (372–402): the intron sequence from the Ensembl API (`Intron->seq`, transcript strand). It is cached on the transcript object, keyed by intron index.
 - **GC_TO_GT_DONOR** compares `feature_seq` of the TranscriptVariationAlleles (transcript strand), and takes the **first two** alleles as `(ref, alt)` (363). On a multi-allelic record this picks the first alt.
-- **NAGNAG** (484–502): `feature_Slice->expand(4,4)` (9 bp for an SNV), reverse-complemented on the − strand. It only fires for SNVs (length 9). The cache key is per variation feature, not per transcript: the first transcript's strand decides for all transcripts of that variant (cached at 489–493). **This is a cross-transcript side effect to reproduce.**
+- **NAGNAG** (484–502): `feature_Slice->expand(4,4)` (9 bp for an SNV), reverse-complemented on the − strand. It only fires when the context is 9 bp: SNVs and 1-bp deletions (oracle: both seen); never insertions, whose slice has start > end. The cache key is per variation feature, not per transcript: the first transcript's strand decides for all transcripts of that variant (cached at 489–493). **This is a cross-transcript side effect to reproduce.**
 - **Ancestral allele** (525–545): shells out `samtools faidx <fa> <seq_region_name>:<start>-<end>`. Any failure gives an empty string, so the filter is silently off. In production the failure is that `samtools` is not in the `ensembl-vep:release_115.0` image (`Can't exec "samtools"` at line 539, confirmed in the oracle). The chromosome name is not a problem inside VEP: VEP renames the input's `chr21` to `21` before plugins see the variant.
 - **PhyloCSF** (547–561): `SELECT * FROM phylocsf_summary WHERE transcript = ? AND exon = ?` with the **unversioned** stable ID and the exon *number* (1-based, transcript order). Values print as Perl stringifies the SQLite REAL (`-56.769`).
 - **Number formatting**: Perl stringifies numbers with `%.15g` (`PERCENTILE:0.690265486725664`, `GERP_DIST:-466.968362774235`). Integers print bare.
