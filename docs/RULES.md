@@ -1,0 +1,139 @@
+# LOFTEE v1 rules
+
+The behaviour of the LOFTEE VEP plugin to reproduce in loftee, read from the source on 2026-11-30. Citations are `file:line` on the `grch38` branch (= the copy deployed on Maestro), unless marked `master` (GRCh37). This is the specification: each rule below needs a test ([LOFTEE validation](VALIDATION.md)).
+
+## Entry and confidence (`LoF.pm` `run`, 144–330)
+
+Called once per transcript × alternative allele (`feature_types` = Transcript, 58–60).
+
+1. **Not protein-coding → nothing** (156–158): `biotype ne "protein_coding"` returns `{}`, so all four fields are empty.
+2. Variables (162–169):
+   - `genic` = not upstream/downstream;
+   - `5UTR` / `3UTR` from `utr_splice.pl` (below);
+   - `other_lof` = `stop_gained` or `frameshift_variant` in the consequences;
+   - `vep_splice_lof` = `splice_acceptor_variant` or `splice_donor_variant`.
+3. Splice predictions (172–220) run only if `run_splice_predictions` (default **0** on `grch38`, 98; **1** on `master`), and only for genic variants that are neither UTR nor `other_lof`. They can set `loftee_splice_lof` and `lof_position` (see [Splice predictions](#splice-predictions-optional)).
+4. Confidence (222–234):
+   - `HC` if `vep_splice_lof` or `other_lof`;
+   - else `OS` if `loftee_splice_lof`;
+   - else return: nothing, or only `LoF_info` if splice predictions wrote features (unless `apply_all`).
+5. End (316–329): **any filter turns `HC`/`OS` into `LC`**, and `LoF_filter` = filters joined by `,`. `LoF_flags` and `LoF_info` are written when not empty.
+
+Note: with `apply_all` true, a non-LoF variant gets `LoF` = empty string but can still get filters; since `confidence ne ''` fails, it never becomes LC (317).
+
+## Filters, flags and info, in output order
+
+The order of `@filters`, `@flags` and `@info` is the order of the code, and the output must keep it.
+
+| # | Name | Kind | Condition | Source |
+|---|---|---|---|---|
+| 1 | `PERCENTILE:<x>` | info | `other_lof` and `cds_end` defined. `x = cds_end / (cdna_coding_end − cdna_coding_start + 1)` (`fast`) or `/ length(translateable_seq)` (`slow`) | 237–239, 438–452, 404–420 |
+| 2 | `END_TRUNC` (percentile) | filter | only if `use_gerp_end_trunc` is false: `x >= 1 − filter_position` (0.05) | 240–241 |
+| 3 | `GERP_DIST:<g>`, `BP_DIST:<d>` | info | GERP mode (default): `lof_position` = splice-prediction position, else the start of the variant's slice. `(g, d) = get_gerp_weighted_dist` | 243–248 |
+| 4 | `DIST_FROM_LAST_EXON:<D>`, `50_BP_RULE:PASS/FAIL` | info | if `exon_number`: `D = d − last_exon_coding_length`; FAIL if `D <= 50` | 249–253, 563–597 |
+| 5 | `END_TRUNC` (GERP) | filter | `D <= 50` **and** `g <= gerp_end_trunc_cutoff` (−58) | 254 |
+| 6 | `NO_EXON_NUMBER` | flag | GERP mode and no `exon_number` | 255–257 |
+| 7 | `EXON_INTRON_UNDEF` | filter | `other_lof`, `exon_number` set but… `!defined(exon_number)`: unreachable inside this branch, kept for fidelity | 262–264, 433–436 |
+| 8 | `SINGLE_EXON` | flag | `other_lof` and total exons == 1 | 265–266, 455–459 |
+| 9 | `INCOMPLETE_CDS` | filter | `check_complete_cds` true and transcript has `cds_start_NF` or `cds_end_NF` | 268–270, 423–431 |
+| 10 | `PHYLOCSF_TOO_SHORT` | **info** (not a flag, upstream #97) | `conservation_file` set and no row for (transcript, exon) | 274–278 |
+| 11 | `ANN_ORF:<s>`, `MAX_ORF:<m>` | info | row found | 279–280 |
+| 12 | `PHYLOCSF_UNLIKELY_ORF` / `PHYLOCSF_WEAK` | flag | `s < 0`: UNLIKELY if `m > 0`, else WEAK | 281–284 |
+| 13 | `EXON_INTRON_UNDEF` | filter | `intron_number` set but undefined (unreachable likewise) | 290–292 |
+| 14 | `INTRON_SIZE:<n>` | info | any variant with `intron_number`: length of that intron | 295–296, 509–516 |
+| 15 | `SMALL_INTRON` | filter | `n < min_intron_size` (15) | 297 |
+| 16 | `GC_TO_GT_DONOR` | filter | `splice_donor_variant`, the intron starts with `GC`, and the transcript-strand ref is `C` and alt `T` | 299–300, 349–370 |
+| 17 | `NON_CAN_SPLICE` | flag | `vep_splice_lof` and the intron does not start with `GT` **or** end with `AG` | 302, 518–523, 372–402 |
+| 18 | `5UTR_SPLICE` / `3UTR_SPLICE` | filter | `vep_splice_lof` and the 5′/3′ UTR test | 303–304 |
+| 19 | `NAGNAG_SITE` | flag | `splice_acceptor_variant` and the 9-bp context matches `AG.AG` | 306–307, 484–502 |
+| 20 | `ANC_ALLELE` | filter | `human_ancestor_fa` set, the variant is a biallelic SNV (allele string of length 3, no `-`), and the ancestral base (uppercased) == the alt allele on the forward strand | 312–314, 525–545 |
+
+The intronic block (13–19) runs for **every** LoF with an `intron_number`, not only splice variants. A frameshift whose CSQ has an INTRON number (spanning an exon–intron boundary) gets `INTRON_SIZE` and can get `SMALL_INTRON`.
+
+### Details that change the output
+
+- **GERP distance** (`gerp_dist.pl:4–68`). It loops over all exons of the transcript in transcript order (Ensembl `get_all_Exons`, which includes UTR-only exons), skipping exons upstream of `pos`:
+  - **last coding exon** (the exon spanning the stop codon, 37–42): interval from `pos` (if inside) or the exon start in transcript direction, to `coding_region_end` (+) / `coding_region_start` (−);
+  - **exon containing `pos`**: `pos` to the exon end in transcript direction;
+  - **other exons**: the whole exon, **including exons after the stop codon** (3′ UTR-only exons are not excluded).
+
+  `BP_DIST` adds `abs(end − start)` per exon, which is **not** +1: one base short per exon. `GERP_DIST` adds `get_interval_gerp(chr, start, end)` = `Bio::DB::BigWig` summary feature: `length × binMean` (70–79).
+  - On the − strand, `start > end` for the partial intervals. How the library handles a reversed interval decides the value: to pin down in the oracle.
+  - The summary comes from kent's library, which can answer from **zoom levels** rather than bases (an approximate mean, weighted by overlap) depending on the interval length. To reproduce exactly, see [GERP](RESOURCES.md).
+- **`get_last_exon_coding_length`** (563–597): walks from the last exon back to the affected exon. It finds the exon containing the stop codon and returns `stop − exon.start` (+) or `exon.end − stop` (−), again without +1. It returns **−1000** if not found.
+  - So `D = d − L` with that sentinel. A single-exon transcript gives a negative `D`, so `50_BP_RULE:FAIL` always (upstream #48).
+- **`lof_position` for a frameshift** is the variant's own start, not the new stop codon.
+- **`cds_end`** is VEP's `TranscriptVariation->cds_end`. For insertions VEP uses start = end + 1 coordinates. Which value the CSQ `CDS_position` shows, and which the plugin divides, must be read off the oracle.
+- **5′/3′ UTR test** (`utr_splice.pl:3–35`):
+  - `5UTR`: variant slice `end < coding_region_start` (+) or `start > coding_region_end` (−);
+  - `3UTR`: `start > coding_region_end` (+) or `end < coding_region_start` (−).
+
+  These are genomic tests, so an intronic splice variant in a UTR intron is "UTR".
+- **Intron motif** (372–402): the intron sequence from the Ensembl API (`Intron->seq`, transcript strand). It is cached on the transcript object, keyed by intron index.
+- **GC_TO_GT_DONOR** compares `feature_seq` of the TranscriptVariationAlleles (transcript strand), and takes the **first two** alleles as `(ref, alt)` (363). On a multi-allelic record this picks the first alt.
+- **NAGNAG** (484–502): `feature_Slice->expand(4,4)` (9 bp for an SNV), reverse-complemented on the − strand. It only fires for SNVs (length 9). The cache key is per variation feature, not per transcript: the first transcript's strand decides for all transcripts of that variant (cached at 489–493). **This is a cross-transcript side effect to reproduce.**
+- **Ancestral allele** (525–545): shells out `samtools faidx <fa> <seq_region_name>:<start>-<end>`. Any failure (wrong chromosome name, no samtools) gives an empty string, so the filter is silently off (our production case, Findings so far (2026-11-30)).
+- **PhyloCSF** (547–561): `SELECT * FROM phylocsf_summary WHERE transcript = ? AND exon = ?` with the **unversioned** stable ID and the exon *number* (1-based, transcript order). Values print as Perl stringifies the SQLite REAL (`-56.769`).
+- **Number formatting**: Perl stringifies numbers with `%.15g` (`PERCENTILE:0.690265486725664`, `GERP_DIST:-466.968362774235`). Integers print bare.
+- **Separators**: the plugin joins with `,`. VEP's VCF writer then turns `,` into `&` inside CSQ (production shows `&`). Tab output keeps `,`.
+- **Options parsing** (67–72): `key:value` only, and a value containing `:` is dropped. `'false'` is truthy in Perl: `use_gerp_end_trunc:false` does **not** turn the GERP mode off (only `0` does). `human_ancestor_fa` and `conservation_file` compare `lc(...) ne 'false'`.
+
+## Parameters (grch38 defaults, 73–131)
+
+| Parameter | Default | Our production ini |
+|---|---|---|
+| `loftee_path` | `/vep/loftee/` | scratch-cache plugins dir |
+| `human_ancestor_fa` | `false` | `.../loftee/human_ancestor.fa.gz` (but see `ANC_ALLELE` above) |
+| `conservation_file` | `false` | `.../loftee/loftee.sql` |
+| `gerp_bigwig` | `loftee_path` + `gerp_conservation_scores.homo_sapiens.GRCh38.bw` | `.../loftee/gerp_conservation_scores.homo_sapiens.GRCh38.bw` |
+| `use_gerp_end_trunc` | `'true'` | default |
+| `gerp_end_trunc_cutoff` | −58 | default |
+| `filter_position` | 0.05 (only without GERP) | default |
+| `min_intron_size` | 15 | default |
+| `fast_length_calculation` | `fast` | default |
+| `check_complete_cds` | `false` | default |
+| `run_splice_predictions` | 0 | default |
+| `apply_all` | `false` | default |
+| splice parameters | see the README (donor/acceptor cutoffs 0.98/0.99, MES 6/7, rescue 8.5, de novo 0.995…) | unused |
+
+## GRCh37 (`master`, v1.0.3)
+
+The differences from `grch38`, from `diff`:
+
+- **GERP**:
+  - per-base sums from a tabix file (`GERP_scores.final.sorted.txt.gz`, `gerp_file`) or MySQL `gerp_bases`, with the interval swapped if `a > b` (`master gerp_dist.pl:79–99`), so exact sums, no zoom;
+  - whole exons from the `gerp_exons` table of `phylocsf_gerp.sql` (`get_exon_gerp`);
+  - **cutoff hard-coded at +180** (`master LoF.pm:267`; upstream #105);
+  - GERP is always used (no `use_gerp_end_trunc` switch).
+- PhyloCSF table `phylocsf_data` with column `exon_number`.
+- `human_ancestor_fa` defaults to `human_ancestor.fa.rz`, so ANC_ALLELE is **on** by default.
+- **`run_splice_predictions` defaults to 1**, so GRCh37 equivalence needs the splice-prediction mode.
+- `skip_lof_info` option.
+
+## Splice predictions (optional)
+
+`extended_splice.pl`, `splice_site_scan.pl`, `de_novo_donor.pl`, `svm.pl`, `loftee_splice_utils.pl`, MaxEntScan (`maxEntScan/score3.pl`, `score5.pl`, the `splicemodels/` tables) and `splice_data/` (logistic models, SVM support vectors, ESE/ESS/ISE/ISS motifs).
+- Outputs: `DONOR_DISRUPTING`/`ACCEPTOR_DISRUPTING`, `NON_*_DISRUPTING` filters, `RESCUE_*` filters, `DE_NOVO_DONOR`, and features in `LoF_info`.
+- Konrad calls these experimental (upstream #29, #72), and they are disabled on GRCh38.
+- The features are added by iterating a Perl hash (179, 191, 215), whose order is random per run. For these, compare `LoF_info` as a set.
+- They are behind the "Slice start cannot be greater than slice end" crashes (#31, #102, #114).
+
+## Upstream issues that matter for a port
+
+From the 119 issues and PRs (59 open), read 2026-11-30. Most are installation problems: Bio::DB::BigWig, samtools, paths, SQL tables. The ones about behaviour:
+
+| Issue | What it says | Consequence for the port |
+|---|---|---|
+| #105 | GERP cutoff went from +180 (GRCh37) to −58 (GRCh38), so far fewer END_TRUNC | reproduce per profile; our data still has 446 END_TRUNC |
+| #48 | single-exon transcripts always FAIL the 50-bp rule; UTR/non-coding exons in the loop | reproduce; document |
+| #50, #104 | `GERP_DIST:0` when the GERP file is missing or unreadable, which makes END_TRUNC impossible | our tool must fail loudly on a missing resource (opt-in compat to reproduce) |
+| #35, #86 | "uninitialized value in split" when a frameshift/stop has no exon number, fixed by the `NO_EXON_NUMBER` flag | reproduce the flag |
+| #97 | `PHYLOCSF_TOO_SHORT` written to info, not flags | reproduce |
+| #76 | `--fasta` changes results (`GC_TO_GT_DONOR` needs sequence) | always use the reference FASTA |
+| #98, #116, #101, #87, #68 | `samtools faidx` missing or failing makes ANC_ALLELE silently absent | in-process FASTA access; chromosome-name synonyms; warn |
+| #93, #6 | VCF formatting of the CSQ (characters needing escape) | follow VEP's CSQ escaping |
+| #61, #45 | not safe with `--fork` (SQLite) | not relevant in-process |
+| #29 | missense `HC` via `DE_NOVO_DONOR` | only with splice predictions |
+| #31, #102, #114 | slice start > end crashes | splice predictions only |
+| #84, #88, #109 | grch38 vs master confusion | explicit `--profile` |
+| #11, #10 | ancestral allele matching neither REF nor ALT | current code only compares to ALT |

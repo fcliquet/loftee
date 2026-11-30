@@ -1,0 +1,118 @@
+# Design
+
+Proposed design for loftee (2026-11-30). Nothing is built. The rules it implements are in [LOFTEE v1 rules](RULES.md), its data in [LOFTEE resources](RESOURCES.md), the proof in [LOFTEE validation](VALIDATION.md).
+
+## Form and language
+
+**Proposal: a Rust workspace, with one static binary `loftee`.**
+
+Why Rust:
+- **Same transcript models as fastVEP.** LOFTEE's geometry depends on exactly how a transcript is read: exon order, `coding_region_start/end`, cDNA coding start and end, whether the stop codon is in the CDS. fastVEP has spent its effort making a GFF3 read like VEP's cache (fastVEP's `docs/VEP_DIVERGENCE.md`). Its crates `fastvep-cache` (`gff.rs`, `transcript_cache.rs`) and `fastvep-genome` (`transcript.rs`) are Apache-2.0. A Rust tool can depend on them at a pinned tag, reading the same GFF3 or the same `.cache` file fastVEP used, so the two can never disagree on a transcript.
+- **Speed and deployment**: one static binary in a small container, no Perl, BioPerl, `Bio::DB::BigWig`, samtools or SQLite drivers (which cause most of the upstream issues).
+- **Later integration**: the core can become a fastVEP feature (`--lof`) by upstream PR, so a single pass does both.
+
+Alternatives considered:
+- **Python** (polars/numpy, memory-mapped packs) is quicker to write, and its speed is fine for family VCFs (~100 LoF rows per family). But it would reimplement transcript reading separately from fastVEP, which is the riskiest part to get equal.
+- **A fastVEP fork with LOFTEE inside**: fastest at run time, but it ties us to a fork of a project that moves daily. Better as a later upstream PR from the standalone core.
+
+Compute is not the reason. VEP itself dominated, and LOFTEE's own cost is mostly opening the bigWig on every call (`gerp_dist.pl:72`), one `samtools` process per SNV, and SQLite queries. In-process resource access alone makes it near instant. The cases where speed matters are cohort re-annotation and the validation runs (millions of variants).
+
+## Workspace
+
+| Crate | Role |
+|---|---|
+| `loftee-core` | The rules, pure functions with no I/O: `fn annotate(&TranscriptModel, &AlleleCsq, &dyn Resources, &Params) -> LofAnnotation`. Ordered `Vec`s for filters, flags and info; number formatting that copies Perl's `%.15g` |
+| `loftee-resources` | Readers for the original files (bigWig, bgzip FASTA + fai/gzi, SQLite) and for the packed formats, behind one `Resources` trait. Also the `pack` builders |
+| `loftee-kent` | A faithful port of the kent `bbiSummaryArrayExtended` path used by `Bio::DB::BigWig` summaries (zoom choice, overlap weighting), tested against the original. See [GERP](RESOURCES.md) |
+| `loftee-io` | VCF/BCF in and out (`noodles` or `rust-htslib`), CSQ parsing from the header's `Format:` list, CSQ writing with VEP's escaping |
+| `loftee-splice` | Later: MaxEntScan, the logistic and SVM models, the de novo donor and rescue scans |
+| `loftee-cli` | The commands below |
+
+## Input/output contract
+
+**Input**: a VCF or BCF annotated by fastVEP, or by VEP *without* LOFTEE. The CSQ must hold `Allele`, `Consequence`, `Feature`, `BIOTYPE`, `EXON`, `INTRON`, `CDS_position` and `STRAND`. fastVEP's 49 default fields have them all. Also needed:
+- the transcript models: the same GFF3, or fastVEP's `--transcript-cache`;
+- the reference FASTA;
+- the resources (original files or packs).
+
+Per CSQ entry (allele × transcript), the tool:
+1. matches the entry to its transcript model by `Feature` (versioned ID). An unknown transcript is an error, or with `--allow-missing` a warning plus empty fields;
+2. rebuilds what the plugin got from the Ensembl API: the variant's slice start/end on VEP's coordinates (indels trimmed as VEP does), `cds_end`, exon/intron numbers (taken from CSQ, and cross-checked against the model), the intron sequences and the 9-bp context from the FASTA;
+3. runs the rules;
+4. **appends `LoF|LoF_filter|LoF_flags|LoF_info` to the end of each CSQ entry** and to the header's `Format:` list. Joins use `&` as VEP writes them, so pywombat's `+split-vep` sees the same columns as today.
+
+Options: TSV or JSON output, `--fields-only` (a separate INFO field instead of CSQ), and `--explain chr:pos:ref:alt` to print every intermediate value, like the plugin's `debug`.
+
+**Cross-transcript state**: upstream caches the NAGNAG 9-bp context on the variation feature with the **first** transcript's strand ([Details that change the output](RULES.md)). The default uses each transcript's own strand (`nagnag-strand` fix). `--compat` reproduces upstream by processing a record's CSQ entries in their written order.
+
+## Defaults: the best version, original behaviour on request
+
+Decided 2026-11-30: **the defaults are the best version available.** Bugs are fixed, and filters that are silently off upstream actually work. The original behaviour stays available, all at once (`--compat`) or one item at a time (`--compat-<item>`), for the validation and for anyone who needs the plugin's exact output.
+- Each fix has a short name.
+- The output header records the version, the assembly profile, and the list of fixes in force (`##LoF_mode=...`), so a file says how it was made.
+- Validation runs `--compat` against the plugin (it must be identical). It then turns the fixes on one at a time, so every difference between `--compat` and the default can be attributed to one named fix ([Fixes: attributing every difference](VALIDATION.md)).
+
+Two kinds of choice are kept apart:
+- **Assembly profile** (`--assembly grch38|grch37`, or detected from the transcript models and contig lengths): which resources and which thresholds the original version uses. For GRCh38: bigWig GERP, cutoff −58, `loftee.sql`. For GRCh37: tabix GERP, `gerp_exons`, cutoff +180, `phylocsf_gerp.sql`.
+- **Fixes**: independent of the assembly.
+
+### Fixed by default
+
+| Fix | Upstream behaviour (`--compat-…`) | Default | Evidence |
+|---|---|---|---|
+| `anc-allele` | ANC_ALLELE looks up the VCF's chromosome name through `samtools`; a mismatch (`chr1` vs `1`) or no samtools turns it silently off | in-process lookup on resolved contig names (see [Contig names](#contig-names-chr-or-not-no-option-needed)) | 0 ANC_ALLELE in 4,004 production rows; #87, #98, #101, #116 |
+| `anc-multiallelic` | skipped unless the allele string has length 3, so a multi-allelic SNV record is never checked | each SNV alt checked | `LoF.pm:531` |
+| `missing-resources` | a missing or unreadable GERP, ancestor or conservation file gives `GERP_DIST:0` or no filter, silently | stop with an error naming the file | #50, #104 |
+| `gc-to-gt-allele` | takes the first two TranscriptVariationAlleles as ref/alt, so the first alt on a multi-allelic record | the allele being annotated | `LoF.pm:363` |
+| `nagnag-strand` | the 9-bp context is cached on the variant with the first transcript's strand, and reused for the others | each transcript's strand | `LoF.pm:489–493` |
+| `phylocsf-flag` | `PHYLOCSF_TOO_SHORT` written in `LoF_info` | written in `LoF_flags`, like the other PHYLOCSF flags | #97 |
+| `phylocsf-exon-match` | looked up by (unversioned transcript, exon *number*), so a transcript newer than the table gets nothing, and a renumbered one gets the wrong exon | by transcript and exon **coordinates** (the table has chrom/start/stop), falling back to number. Gives scores to transcripts whose exon is unchanged | 419 of 2,999 rows `PHYLOCSF_TOO_SHORT` in production |
+| `complete-cds` | `INCOMPLETE_CDS` off by default, because it needed the Ensembl database | on when the transcript models carry `cds_start_NF`/`cds_end_NF` (GTF tags, or fastVEP's models). If they don't, a warning, and the filter stays off | README `check_complete_cds` |
+| `options` | `key:value` parsing drops values containing `:`, and the string `false` counts as true for `use_gerp_end_trunc` | real booleans and paths | `LoF.pm:67–72, 240` |
+| `gerp-reversed` | to settle in phase 1: if `Bio::DB::BigWig` mishandles start > end (− strand partial intervals), fix by swapping as `master` does | swap | `gerp_dist.pl:49–56`; `master gerp_dist.pl:81` |
+
+### Not changed by default (design choices, not bugs)
+
+These are kept as upstream, with an option where an alternative makes sense:
+- `BP_DIST` and the last-exon length counted without +1. Changing them would shift the 50-bp rule, and LOFTEE-2 found 50 nt optimal with this definition.
+- The 50-bp rule failing for every single-exon transcript (#48).
+- UTR-only exons in the GERP loop.
+- The −58 cutoff.
+- The frameshift position taken at the variant, not at the new stop codon (option `--frameshift-ptc`, later).
+- Splice predictions off (experimental upstream).
+
+**To decide after phase 1**: exact base-level GERP sums instead of the zoom-level approximation of `Bio::DB::BigWig`. It is more correct, but the −58 cutoff was set on the approximate values. Measure how many END_TRUNC calls change before choosing a default.
+
+## Contig names: chr or not, no option needed
+
+**Goal: the same command works on a VCF with `chr1` or with `1`, with nothing to ask.**
+
+Every input is read through one resolver, which builds a canonical name per sequence from each file's own list of names:
+- the VCF header contigs (or the records);
+- the transcript models' seqids;
+- the reference FASTA `.fai`;
+- the GERP bigWig chromosome tree;
+- the ancestor FASTA `.fai`.
+
+How the resolver matches names:
+- **Rule**: strip a leading `chr`; `M` ↔ `MT`; GRCh38 alt and decoy names (`chrUn_KI270742v1` ↔ `KI270742.1`, `chr1_KI270706v1_random` ↔ `KI270706.1`), following UCSC/Ensembl conventions.
+- **Length check**: when a file gives lengths (VCF header, fai, bigWig), a name is resolved only if the lengths agree. The run stops if two inputs disagree on a chromosome's length, so a GRCh37 VCF against GRCh38 resources is caught (upstream #109).
+- **Output keeps the input VCF's own names.** Nothing is rewritten.
+
+Unusual names (RefSeq `NC_000001.11`, other assemblies) can be given with `--contig-map file` (two columns, the format of VEP's `chr_synonyms.txt`), but the standard cases need nothing. A contig with no match in some resource (chrM in the ancestor file, for instance) gets one warning per contig. Rules that need that resource are skipped for it, and `LoF_info` says so (`NO_ANCESTOR`, `NO_GERP`), unless `--compat`.
+
+## Commands
+
+- `loftee annotate -i in.bcf -o out.bcf --gff3 genes.gff3[.gz] | --transcript-cache x.cache --fasta ref.fa --resources DIR [--assembly grch38] [--compat | --compat-<item>] [--threads N]`
+- `loftee pack --gff3 … --fasta … --gerp-bigwig … --ancestor … --conservation … -o DIR`: builds the compact resources for one transcript set ([LOFTEE resources](RESOURCES.md))
+- `loftee explain …`: one variant, every intermediate
+- `loftee compare a.vcf b.vcf`: field-by-field diff of the LoF columns per (variant, transcript), with categories, used by the validation
+- `loftee strip`: removes LoF columns from a VEP+LOFTEE file to make a test input
+
+## Threads and memory
+
+Records are independent, except the NAGNAG cache, which lives inside one record. So the work is split into chunks of records over a thread pool, with output order kept. Resources are memory-mapped packs, and transcript models are loaded once (fastVEP's cache loads the human gene set in seconds, about 2.8 GB peak for the whole of fastVEP).
+
+## Pipeline use (ghfc-ngs)
+
+A `LOFTEE` process after the fastVEP process and before `BCFTOOLS_ANNOTATE`, in the same container image as fastVEP (or its own). Its resources dir is a param. Output columns are the same as today, so the Wombat configs do not change. The default (fixed) mode adds ANC_ALLELE and INCOMPLETE_CDS filters that production never applied, so expect more LC than today: measure on a cohort before switching.

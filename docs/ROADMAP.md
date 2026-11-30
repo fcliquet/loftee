@@ -1,0 +1,73 @@
+# Roadmap
+
+Roadmap for loftee, written 2026-11-30 before any code. Each phase ends at a gate from [LOFTEE validation](VALIDATION.md). Phases 2–4 are what fastVEP needs in ghfc-ngs; 5–7 are options.
+
+## Phase 0: setup
+
+- [ ] Create the private GitHub repository `fcliquet/loftee` (`gh repo create fcliquet/loftee --private`)
+- [ ] Rust workspace (crates in [Technical description](DESIGN.md)), GitHub Actions: fmt, clippy, unit tests (T1); large test data outside git
+- [ ] LICENSE: Apache-2.0 (LOFTEE `grch38` is Apache-2.0, `master` MIT), upstream notices in NOTICE; check the MaxEntScan terms
+- [ ] Pin the reference: LOFTEE `grch38` commit (= `tools/loftee-1.0.4_GRCh38`), `master` for GRCh37; fastVEP crates at a release tag
+- [ ] Resources dir in the project: GERP bigWig, `human_ancestor.fa.gz` (+fai, gzi), `loftee.sql`, Ensembl 112 GFF3 and FASTA (Freddy copies them on request; large files stay out of git)
+
+## Phase 1: specification and oracle
+
+- [ ] Turn [LOFTEE v1 rules](RULES.md) into test cases (T1), one per rule and branch
+- [ ] Oracle container: ensembl-vep 115 + LOFTEE `grch38` + Bio::DB::BigWig + samtools. Two settings: `ghfc` as deployed, and `grch38` corrected
+- [ ] Perl harness: `get_interval_gerp` on chosen intervals; dump of the Ensembl transcript fields the plugin reads (cache 112)
+- [ ] Settle the open points: bigWig summary path (zoom, reversed intervals), `cds_end` and slice start for indels, why ANC_ALLELE is off in production
+- [ ] Generate T2 (exhaustive panel) and T4 (chr21–22); run the oracle; store the outputs as golden files
+- [ ] Report the ANC_ALLELE finding to ghfc-ngs (fix the ini or VEP `--synonyms`), whatever happens to this project
+
+## Phase 2: core GRCh38, Mode A (VEP input)
+
+- [ ] Transcript models from GFF3/fastVEP cache, checked against the Perl dump (every protein-coding transcript of Ensembl 112)
+- [ ] CSQ reading/writing with VEP escaping; LoF columns appended
+- [ ] Rules:
+  - PERCENTILE;
+  - GERP distance (original bigWig through the kent port) and 50-bp rule, END_TRUNC;
+  - SINGLE_EXON, NO_EXON_NUMBER, INCOMPLETE_CDS;
+  - PhyloCSF (SQLite);
+  - INTRON_SIZE, SMALL_INTRON, GC_TO_GT_DONOR, NON_CAN_SPLICE, 5UTR/3UTR_SPLICE, NAGNAG;
+  - ANC_ALLELE (bgzip FASTA)
+- [ ] `--compat` and `--compat-<item>` for every fix; contig-name resolver (chr or not, length checks, `--contig-map`)
+- [ ] Fixes on by default: `anc-allele`, `anc-multiallelic`, `missing-resources`, `gc-to-gt-allele`, `nagnag-strand`, `phylocsf-flag`, `phylocsf-exon-match`, `complete-cds`, `options` (+ `gerp-reversed` if phase 1 confirms it)
+- [ ] `loftee compare`, `strip`, `explain`
+- [ ] **Gate**: Mode A with `--compat` identical on T1–T4 (both oracle settings); every default-mode difference attributed to a named fix; same output from `chr` and non-`chr` copies of T3; canary and determinism gates
+- [ ] Decide the GERP default (base-level sums or the zoom approximation) from the measured END_TRUNC changes
+
+## Phase 3: fastVEP end to end (Mode B)
+
+- [ ] Run fastVEP (Ensembl 112 GFF3, `--cache-dir` for known variants) and loftee on T2–T4; classify every difference against fastVEP's `VEP_DIVERGENCE.md`
+- [ ] T5: gnomAD v4.1 `vep` field, Ensembl 105 GFF3 (needs gnomAD's exact LOFTEE parameters)
+- [ ] `LOFTEE` process in ghfc-ngs after fastVEP (behind a param, VEP kept as default); pywombat tables compared on a few families: same `VEP_LoF*` columns
+- [ ] **Gate**: Mode B differences all explained; the Wombat `rare_high_impact`/`rare_homalt` tables equal, or differing only where fastVEP's consequences differ
+
+## Phase 4: packs and speed
+
+- [ ] `loftee pack`: GERP subset with zoom levels, ancestor bases, PhyloCSF table, sequence edges; fingerprints
+- [ ] Equality test pack vs original at every covered position; Mode A rerun on packs
+- [ ] Threads with ordered output; benchmark on T3 and on a whole cohort against VEP+LOFTEE
+- [ ] Container image; resources on Maestro
+
+## Phase 5: GRCh37 profile
+
+- [ ] `master` rules: tabix per-base GERP, `gerp_exons`, cutoff +180, `phylocsf_data`
+- [ ] Resources: `GERP_scores.final.sorted.txt.gz` (+tbi), `phylocsf_gerp.sql`, GRCh37 `human_ancestor.fa.gz`
+- [ ] Oracle on GRCh37 (VEP with a GRCh37 cache; upstream only tested cache ≤ 85)
+- [ ] Note: `master` turns splice predictions **on** by default, so full GRCh37 equality needs phase 6. Until then, compare with `run_splice_predictions:0`.
+
+## Phase 6: splice predictions (OS, optional)
+
+- [ ] MaxEntScan score5/score3 port (check against `score5.pl`/`score3.pl` on every 9-mer/23-mer of the panel)
+- [ ] Extended splice (logistic models, motifs), rescue scan, de novo donor SVM
+- [ ] Compare `LoF_info` as a set (Perl hash order); reproduce or fix the "slice start > slice end" cases
+
+## Phase 7: extras (not decided)
+
+- [ ] LOFTEE-2 columns from the same geometry: the stop-gained rules and Pangolin thresholds of Supplementary Table 12 (Guez et al. 2026, medRxiv, doi:10.64898/2026.03.23.26349081), plus the SNV table lookup of its Supplementary Dataset 1
+- [ ] Offer the core upstream to fastVEP as a `--lof` option
+
+## Related
+
+- [LOFTEE v1 rules](RULES.md) · [Design](DESIGN.md) · [Resources](RESOURCES.md) · [Validation](VALIDATION.md)

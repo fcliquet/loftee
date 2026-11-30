@@ -1,0 +1,19 @@
+[package]
+name = "loftee-cli"
+description = "The loftee command line"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "loftee"
+path = "src/main.rs"
+
+[dependencies]
+loftee-core = { workspace = true }
+
+[lints]
+workspace = true

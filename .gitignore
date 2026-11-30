@@ -1,0 +1,13 @@
+/target
+/resources/*
+!/resources/README.md
+/data/
+*.bw
+*.fa
+*.fa.gz
+*.fai
+*.gzi
+*.sql
+*.vcf.gz
+*.bcf
+.DS_Store
