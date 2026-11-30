@@ -69,7 +69,6 @@ Two kinds of choice are kept apart:
 | `phylocsf-exon-match` | looked up by (unversioned transcript, exon *number*), so a transcript newer than the table gets nothing, and a renumbered one gets the wrong exon | by transcript and exon **coordinates** (the table has chrom/start/stop), falling back to number. Gives scores to transcripts whose exon is unchanged | 419 of 2,999 rows `PHYLOCSF_TOO_SHORT` in production |
 | `complete-cds` | `INCOMPLETE_CDS` off by default, because it needed the Ensembl database | on when the transcript models carry `cds_start_NF`/`cds_end_NF` (GTF tags, or fastVEP's models). If they don't, a warning, and the filter stays off | README `check_complete_cds` |
 | `options` | `key:value` parsing drops values containing `:`, and the string `false` counts as true for `use_gerp_end_trunc` | real booleans and paths | `LoF.pm:67–72, 240` |
-| `gerp-reversed` | to settle in phase 1: if `Bio::DB::BigWig` mishandles start > end (− strand partial intervals), fix by swapping as `master` does | swap | `gerp_dist.pl:49–56`; `master gerp_dist.pl:81` |
 
 ### Not changed by default (design choices, not bugs)
 
@@ -81,7 +80,7 @@ These are kept as upstream, with an option where an alternative makes sense:
 - The frameshift position taken at the variant, not at the new stop codon (option `--frameshift-ptc`, later).
 - Splice predictions off (experimental upstream).
 
-**To decide after phase 1**: exact base-level GERP sums instead of the zoom-level approximation of `Bio::DB::BigWig`. It is more correct, but the −58 cutoff was set on the approximate values. Measure how many END_TRUNC calls change before choosing a default.
+**GERP default, still to decide** (measured 2026-11-30, `oracle/gerp/README.md`): upstream's value is exact only for intervals under 80 bp; from 80 bp it is a zoom-level approximation, off by up to ~60 at 200 bp and ~1,000 on long exons. Exact base-level sums are more correct, but the −58 cutoff was set on the approximate values. Before choosing, count how many END_TRUNC calls change on a cohort. Reversed intervals are not a problem: the library swaps them, so there is no `gerp-reversed` fix.
 
 ## Contig names: chr or not, no option needed
 

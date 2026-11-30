@@ -58,8 +58,8 @@ The intronic block (13–19) runs for **every** LoF with an `intron_number`, not
   - **other exons**: the whole exon, **including exons after the stop codon** (3′ UTR-only exons are not excluded).
 
   `BP_DIST` adds `abs(end − start)` per exon, which is **not** +1: one base short per exon. `GERP_DIST` adds `get_interval_gerp(chr, start, end)` = `Bio::DB::BigWig` summary feature: `length × binMean` (70–79).
-  - On the − strand, `start > end` for the partial intervals. How the library handles a reversed interval decides the value: to pin down in the oracle.
-  - The summary comes from kent's library, which can answer from **zoom levels** rather than bases (an approximate mean, weighted by overlap) depending on the interval length. To reproduce exactly, see [GERP](RESOURCES.md).
+  - On the − strand, `start > end` for the partial intervals; the library swaps them, and the value equals the forward one (measured on 314 pairs).
+  - The value is span × mean of one kent summary (span = |b − a| + 1; bases with no data count in the span but not the mean; no data at all gives 0). The summary is **exact below 80 bp** and comes from **zoom levels** from 80 bp: kent picks the coarsest zoom whose reduction (40, 160, 640, …) is ≤ span / 2 and weights partly-overlapping zoom records by overlap. See `oracle/gerp/README.md`.
 - **`get_last_exon_coding_length`** (563–597): walks from the last exon back to the affected exon. It finds the exon containing the stop codon and returns `stop − exon.start` (+) or `exon.end − stop` (−), again without +1. It returns **−1000** if not found.
   - So `D = d − L` with that sentinel. A single-exon transcript gives a negative `D`, so `50_BP_RULE:FAIL` always (upstream #48).
 - **`lof_position` for a frameshift** is the variant's own start, not the new stop codon.

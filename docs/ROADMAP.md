@@ -16,7 +16,9 @@ Roadmap for loftee, written 2026-11-30 before any code. Each phase ends at a gat
 - [ ] Turn [LOFTEE v1 rules](RULES.md) into test cases (T1), one per rule and branch
 - [ ] Oracle container: ensembl-vep 115 + LOFTEE `grch38` + Bio::DB::BigWig + samtools. Two settings: `ghfc` as deployed, and `grch38` corrected
 - [ ] Perl harness: `get_interval_gerp` on chosen intervals; dump of the Ensembl transcript fields the plugin reads (cache 112)
-- [ ] Settle the open points: bigWig summary path (zoom, reversed intervals), `cds_end` and slice start for indels, why ANC_ALLELE is off in production
+- [x] bigWig summary path: exact below 80 bp, zoom levels above; reversed intervals swapped; no data counts 0 (`oracle/gerp/README.md`, 2026-11-30)
+- [x] Why ANC_ALLELE is off in production: no `samtools` in `ensembl-vep:release_115.0` (2026-11-30); chromosome naming still to check in the oracle
+- [ ] Settle the remaining open points: `cds_end` and slice start for indels, the VCF's chromosome name as seen by the plugin
 - [ ] Generate T2 (exhaustive panel) and T4 (chr21–22); run the oracle; store the outputs as golden files
 - [ ] Report the ANC_ALLELE finding to ghfc-ngs (fix the ini or VEP `--synonyms`), whatever happens to this project
 
@@ -32,7 +34,7 @@ Roadmap for loftee, written 2026-11-30 before any code. Each phase ends at a gat
   - INTRON_SIZE, SMALL_INTRON, GC_TO_GT_DONOR, NON_CAN_SPLICE, 5UTR/3UTR_SPLICE, NAGNAG;
   - ANC_ALLELE (bgzip FASTA)
 - [ ] `--compat` and `--compat-<item>` for every fix; contig-name resolver (chr or not, length checks, `--contig-map`)
-- [ ] Fixes on by default: `anc-allele`, `anc-multiallelic`, `missing-resources`, `gc-to-gt-allele`, `nagnag-strand`, `phylocsf-flag`, `phylocsf-exon-match`, `complete-cds`, `options` (+ `gerp-reversed` if phase 1 confirms it)
+- [ ] Fixes on by default: `anc-allele`, `anc-multiallelic`, `missing-resources`, `gc-to-gt-allele`, `nagnag-strand`, `phylocsf-flag`, `phylocsf-exon-match`, `complete-cds`, `options`
 - [ ] `loftee compare`, `strip`, `explain`
 - [ ] **Gate**: Mode A with `--compat` identical on T1–T4 (both oracle settings); every default-mode difference attributed to a named fix; same output from `chr` and non-`chr` copies of T3; canary and determinism gates
 - [ ] Decide the GERP default (base-level sums or the zoom approximation) from the measured END_TRUNC changes

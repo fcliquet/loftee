@@ -29,13 +29,11 @@ pub enum Fix {
     CompleteCds,
     /// Parse plugin options as real booleans and full paths.
     Options,
-    /// Swap reversed GERP intervals (minus strand) before summing.
-    GerpReversed,
 }
 
 impl Fix {
     /// Every fix, in the order they are listed and written.
-    pub const ALL: [Fix; 10] = [
+    pub const ALL: [Fix; 9] = [
         Fix::AncAllele,
         Fix::AncMultiallelic,
         Fix::MissingResources,
@@ -45,7 +43,6 @@ impl Fix {
         Fix::PhylocsfExonMatch,
         Fix::CompleteCds,
         Fix::Options,
-        Fix::GerpReversed,
     ];
 
     /// The short name used on the command line and in the output header.
@@ -60,7 +57,6 @@ impl Fix {
             Fix::PhylocsfExonMatch => "phylocsf-exon-match",
             Fix::CompleteCds => "complete-cds",
             Fix::Options => "options",
-            Fix::GerpReversed => "gerp-reversed",
         }
     }
 
@@ -76,16 +72,13 @@ impl Fix {
             Fix::PhylocsfExonMatch => "PhyloCSF matched by exon coordinates",
             Fix::CompleteCds => "INCOMPLETE_CDS from transcript tags",
             Fix::Options => "plugin options parsed as booleans and paths",
-            Fix::GerpReversed => "reversed GERP intervals swapped",
         }
     }
 
-    /// Whether the fix is on without any option.
-    ///
-    /// `gerp-reversed` stays off until the oracle shows how upstream handles
-    /// a reversed interval (roadmap phase 1).
+    /// Whether the fix is on without any option. All are, today; the method
+    /// stays so that a future fix can ship off by default.
     pub fn default_enabled(self) -> bool {
-        !matches!(self, Fix::GerpReversed)
+        true
     }
 }
 
@@ -201,10 +194,9 @@ mod tests {
     }
 
     #[test]
-    fn defaults_leave_gerp_reversed_off() {
+    fn defaults_enable_every_fix() {
         let set = FixSet::defaults();
-        assert!(set.is_enabled(Fix::AncAllele));
-        assert!(!set.is_enabled(Fix::GerpReversed));
+        assert!(Fix::ALL.iter().all(|fix| set.is_enabled(*fix)));
     }
 
     #[test]
