@@ -41,7 +41,7 @@ The order of `@filters`, `@flags` and `@info` is the order of the code, and the 
 | 12 | `PHYLOCSF_UNLIKELY_ORF` / `PHYLOCSF_WEAK` | flag | `s < 0`: UNLIKELY if `m > 0`, else WEAK | 281–284 |
 | 13 | `EXON_INTRON_UNDEF` | filter | `intron_number` set but undefined (unreachable likewise) | 290–292 |
 | 14 | `INTRON_SIZE:<n>` | info | any variant with `intron_number`: length of that intron | 295–296, 509–516 |
-| 15 | `SMALL_INTRON` | filter | `n < min_intron_size` (15) | 297 |
+| 15 | `SMALL_INTRON` | filter | `n < min_intron_size` (15). In Ensembl 112 these introns are all 1–5 bp, and only deletions spanning one get its intron number (oracle: `make_small_intron_dels.py`) | 297 |
 | 16 | `GC_TO_GT_DONOR` | filter | `splice_donor_variant`, the intron starts with `GC`, and the transcript-strand ref is `C` and alt `T` | 299–300, 349–370 |
 | 17 | `NON_CAN_SPLICE` | flag | `vep_splice_lof` and the intron does not start with `GT` **or** end with `AG` | 302, 518–523, 372–402 |
 | 18 | `5UTR_SPLICE` / `3UTR_SPLICE` | filter | `vep_splice_lof` and the 5′/3′ UTR test | 303–304 |

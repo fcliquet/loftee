@@ -11,9 +11,11 @@ The reference loftee is compared with: the real VEP + LOFTEE plugin, as producti
 | `make_panel.py` | exhaustive test VCF: every SNV, 1-bp deletion and 1-bp insertion over the coding and essential splice bases of chosen transcripts (random per chromosome, or a list with `@file`) |
 | `select_t2.py` | the T2 transcript list: 405 GENCODE-basic protein-coding transcripts chosen by rule branch (small introns, non-canonical introns, single exon, short last exon, split stop, 3' UTR exons, 5' UTR introns, PhyloCSF cases, `cds_*_NF`, X/Y, background) |
 | `make_anc_targets.py` | SNVs restoring the ancestral base at essential splice sites, genome-wide (ANC_ALLELE must fire) |
+| `make_small_intron_dels.py` | deletions of 2–12 bp spanning the introns < 15 bp (all 1–5 bp in Ensembl 112): the only variants that reach SMALL_INTRON |
+| `resume_chunk.py` | resume a stopped run (`split`), cut long inputs into pieces (`cut`), merge the pieces back in order (`merge`), drop half-written lines (`trim`) |
 | `extract_golden.py` | compact golden files from a run: LoF rows, LOFTEE inputs, transcript geometry |
 | `t1_seeds.py` | T1 seeds: real rows per rule branch, strand and variant class, and the branches not reached |
-| `golden/` | the golden files (in git): `panel_chr21_22`, `anc_targets`, `smoke_complete_cds` (check_complete_cds on), `t1_seeds.tsv` |
+| `golden/` | the golden files (in git): `panel_chr21_22`, `anc_targets`, `smoke_complete_cds` (check_complete_cds on), `small_intron_dels`, `t1_seeds.tsv`; T2 and T4 are too big for git (see docs/ROADMAP.md) |
 
 ```bash
 docker build --platform linux/amd64 -t loftee-oracle:vep115-grch38 oracle/vep
@@ -34,3 +36,6 @@ Outputs go to `data/` (not in git). The VEP cache (`resources/vep-cache*/homo_sa
 - `check_complete_cds:true`: every multi-exon stop/frameshift gets `INCOMPLETE_CDS` (170 of 170; none has the tag): the `defined(arrayref)` bug.
 - NAGNAG_SITE fires on SNVs and 1-bp deletions (9-bp context), never on insertions.
 - Insertions reach the plugin with start = end + 1 and `cds_start` > `cds_end` (see docs/RULES.md, `cds_end`).
+- Long runs: VEP's memory grows for as long as it runs (3 GB after 4 h with the full cache), and 8 such containers in an 8 GB Docker VM ran it out of memory and hung Docker. Run long inputs as pieces of 60,000 records (`resume_chunk.py cut`), 8 at a time with 16 GB: about 750,000 records an hour with the full cache.
+- T2 (405 transcripts, 2,393,905 variants, 5,922,923 LoF rows): HC 5,661,803, LC 261,120; filters END_TRUNC 235,433, 5UTR_SPLICE 20,182, 3UTR_SPLICE 5,216, GC_TO_GT_DONOR 335, ANC_ALLELE 36; flags PHYLOCSF_WEAK 289,896, SINGLE_EXON 51,190, NO_EXON_NUMBER 36,794, PHYLOCSF_UNLIKELY_ORF 24,059, NAGNAG_SITE 8,973, NON_CAN_SPLICE 6,482.
+- Introns under 15 bp (1–5 bp, reference gaps): VEP calls SNVs, 1-bp deletions and insertions inside them `coding_sequence_variant`, and calls the flanking exon bases splice_acceptor/donor with an EXON number, not an INTRON one. SMALL_INTRON only fires on longer deletions spanning the intron (frameshift with INTRON number).

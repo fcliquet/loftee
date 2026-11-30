@@ -23,7 +23,10 @@ Roadmap for loftee, written 2026-11-30 before any code. Each phase ends at a gat
 - [x] Why ANC_ALLELE is off in production: no `samtools` in `ensembl-vep:release_115.0` (2026-11-30); chromosome naming still to check in the oracle
 - [x] Remaining open points: `cds_end` and slice start for indels (in docs/RULES.md); VEP renames `chr21` to `21` before plugins (2026-11-30)
 - [x] First T2 panel: 24 chr21/22 transcripts, 150,260 variants, 161,718 LoF transcript rows, both settings (identical but for 1 `ANC_ALLELE`) (2026-11-30)
-- [ ] Larger T2 panel (~500 edge-case transcripts genome-wide, full cache now copied) and T4 (all of chr21–22); decide where golden outputs live (113 MB VCF + 449 MB probe per run: not in git)
+- [x] T2 panel: 405 edge-case transcripts genome-wide (`select_t2.py`), 2,393,905 variants, 5,922,923 LoF transcript rows on 2,481 transcripts, setting `corrected`; every reachable branch now has seed rows (2026-11-30)
+- [x] SMALL_INTRON: Ensembl 112's only introns < 15 bp are 1–5 bp, and VEP never gives a LoF row inside one; deletions of 2–12 bp spanning them reach it (`make_small_intron_dels.py`, 1,428 of 1,645 LoF rows) (2026-11-30)
+- [ ] T4 (all 2,772 protein-coding transcripts of chr21–22, 5,466,330 variants)
+- [ ] Decide where the T2/T4 golden files live (T2: 142 MB gzipped; T4 about 2.3x that)
 - [x] ANC_ALLELE in ghfc-ngs: VEP image with samtools, bourgeron-lab/ghfc-ngs#73 merged (2026-11-30)
 
 ## Phase 2: core GRCh38, Mode A (VEP input)
