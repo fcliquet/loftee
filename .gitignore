@@ -11,3 +11,4 @@
 *.vcf.gz
 *.bcf
 .DS_Store
+!/resources/SHA256SUMS

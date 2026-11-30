@@ -9,7 +9,7 @@ Roadmap for loftee, written 2026-11-30 before any code. Each phase ends at a gat
 - [x] LICENSE: Apache-2.0 (LOFTEE `grch38` is Apache-2.0, `master` MIT), upstream notices in NOTICE (2026-11-30)
 - [ ] Check the MaxEntScan terms (phase 6 only)
 - [x] Pin the reference: see [REFERENCE.md](REFERENCE.md) (2026-11-30)
-- [ ] Resources dir in the project: GERP bigWig, `human_ancestor.fa.gz` (+fai, gzi), `loftee.sql`, Ensembl 112 GFF3 and FASTA (Freddy copies them on request; large files stay out of git)
+- [x] Resources in `resources/` (not in git): GERP bigWig, `human_ancestor.fa.gz` (+fai, gzi), `loftee.sql`, production's GRCh38 FASTA, Ensembl 112 GFF3 and GTF; `SHA256SUMS` committed (2026-11-30)
 
 ## Phase 1: specification and oracle
 

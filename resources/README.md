@@ -1,13 +1,20 @@
 # Resources (not in git)
 
-Data files go here locally; everything in this directory except this README is ignored by git. Sizes are from the Maestro copy (`/pasteur/helix/projects/ghfc_wgs/tools/loftee-1.0.4_GRCh38`). Upstream downloads: `https://personal.broadinstitute.org/konradk/loftee_data/GRCh38/`.
+Data files live here locally; everything in this directory except this README and `SHA256SUMS` is ignored by git. Check a copy with `cd resources && shasum -a 256 -c SHA256SUMS`.
 
-| File | Size | Used for |
-|---|---|---|
-| `gerp_conservation_scores.homo_sapiens.GRCh38.bw` | 12 GB | `GERP_DIST`, `END_TRUNC` |
-| `human_ancestor.fa.gz` + `.fai` + `.gzi` | 844 MB | `ANC_ALLELE` |
-| `loftee.sql` (SQLite) | 142 MB | PhyloCSF flags |
-| Ensembl 112 GRCh38 GFF3 | | transcript models matching the VEP cache 112 used in production |
-| GRCh38 reference FASTA + `.fai` | | intron motifs, NAGNAG context |
+## Current set (copied 2026-11-30)
+
+The files production uses. Production's VEP reads them from `/pasteur/appa/scratch/ghfc/scratch-cache/`; they were copied from its mirror on helix, `/pasteur/helix/projects/ghfc_wgs/references/scratch-cache/`. The plugin code there is the LOFTEE `grch38` branch.
+
+| File | Size | From (helix `references/scratch-cache/`) | Used for |
+|---|---|---|---|
+| `gerp_conservation_scores.homo_sapiens.GRCh38.bw` | 12 GB | `ensembl-vep-plugins/` | `GERP_DIST`, `END_TRUNC` |
+| `human_ancestor.fa.gz` + `.fai` + `.gzi` | 844 MB | `loftee/` | `ANC_ALLELE` (Ensembl names `1`…`22`, `X`, `Y`) |
+| `loftee.sql` (SQLite, `phylocsf_summary`, 719,709 rows) | 142 MB | `ensembl-vep-plugins/` | PhyloCSF flags |
+| `GRCh38.fasta` + `.fai` | 2.9 GB | `fasta/` | intron motifs, NAGNAG context; production's `--fasta` (`chr` names, 218 sequences) |
+| `ensembl-112/Homo_sapiens.GRCh38.112.gff3.gz` | 44 MB | Ensembl FTP `release-112/gff3/homo_sapiens/` | transcript models matching production's VEP cache 112 |
+| `ensembl-112/Homo_sapiens.GRCh38.112.gtf.gz` | 53 MB | Ensembl FTP `release-112/gtf/homo_sapiens/` | `cds_start_NF`/`cds_end_NF` tags, which the GFF3 drops |
+
+The Ensembl files match Ensembl's `CHECKSUMS` (BSD sum). Upstream LOFTEE downloads: `https://personal.broadinstitute.org/konradk/loftee_data/GRCh38/`.
 
 See [docs/RESOURCES.md](../docs/RESOURCES.md) for how each is used and packed.
