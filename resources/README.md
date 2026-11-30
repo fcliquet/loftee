@@ -17,4 +17,6 @@ The files production uses. Production's VEP reads them from `/pasteur/appa/scrat
 
 The Ensembl files match Ensembl's `CHECKSUMS` (BSD sum). Upstream LOFTEE downloads: `https://personal.broadinstitute.org/konradk/loftee_data/GRCh38/`.
 
+Also, for the oracle: `vep-cache/homo_sapiens/112_GRCh38` (26 GB, production's VEP cache, from helix `references/ensembl-vep-data/`) and `vep-cache-mini/` (its chromosomes 21 and 22 only). Not in `SHA256SUMS` (1,428 entries).
+
 See [docs/RESOURCES.md](../docs/RESOURCES.md) for how each is used and packed.

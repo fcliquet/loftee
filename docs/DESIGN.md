@@ -60,7 +60,7 @@ Two kinds of choice are kept apart:
 
 | Fix | Upstream behaviour (`--compat-…`) | Default | Evidence |
 |---|---|---|---|
-| `anc-allele` | ANC_ALLELE looks up the VCF's chromosome name through `samtools`; a mismatch (`chr1` vs `1`) or no samtools turns it silently off | in-process lookup on resolved contig names (see [Contig names](#contig-names-chr-or-not-no-option-needed)) | 0 ANC_ALLELE in 4,004 production rows; #87, #98, #101, #116 |
+| `anc-allele` | ANC_ALLELE shells out to `samtools faidx`; when samtools is missing (production: not in the VEP 115 image) or the name is unknown, it is silently off | in-process lookup on resolved contig names (see [Contig names](#contig-names-chr-or-not-no-option-needed)) | 0 ANC_ALLELE in 4,004 production rows; oracle: `Can't exec "samtools"`; #87, #98, #101, #116 |
 | `anc-multiallelic` | skipped unless the allele string has length 3, so a multi-allelic SNV record is never checked | each SNV alt checked | `LoF.pm:531` |
 | `missing-resources` | a missing or unreadable GERP, ancestor or conservation file gives `GERP_DIST:0` or no filter, silently | stop with an error naming the file | #50, #104 |
 | `gc-to-gt-allele` | takes the first two TranscriptVariationAlleles as ref/alt, so the first alt on a multi-allelic record | the allele being annotated | `LoF.pm:363` |

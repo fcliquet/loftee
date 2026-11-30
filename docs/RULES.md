@@ -63,7 +63,7 @@ The intronic block (13–19) runs for **every** LoF with an `intron_number`, not
 - **`get_last_exon_coding_length`** (563–597): walks from the last exon back to the affected exon. It finds the exon containing the stop codon and returns `stop − exon.start` (+) or `exon.end − stop` (−), again without +1. It returns **−1000** if not found.
   - So `D = d − L` with that sentinel. A single-exon transcript gives a negative `D`, so `50_BP_RULE:FAIL` always (upstream #48).
 - **`lof_position` for a frameshift** is the variant's own start, not the new stop codon.
-- **`cds_end`** is VEP's `TranscriptVariation->cds_end`. For insertions VEP uses start = end + 1 coordinates. Which value the CSQ `CDS_position` shows, and which the plugin divides, must be read off the oracle.
+- **`cds_end`** is VEP's `TranscriptVariation->cds_end` (oracle, 2026-11-30). SNVs and deletions: the higher number of the CSQ `CDS_position` (`218-218`). **Insertions**: VEP uses start = end + 1, so `cds_start` > `cds_end` and `cds_end` is the **lower** number of the CSQ pair (`218-219` gives 218; `PERCENTILE:0.995433789954338` = 218/219). The variant slice of an insertion starts at the base after the VCF anchor (`T>TA` at 30,501,872: start 30,501,873, end 30,501,872), so that is `lof_position`.
 - **5′/3′ UTR test** (`utr_splice.pl:3–35`):
   - `5UTR`: variant slice `end < coding_region_start` (+) or `start > coding_region_end` (−);
   - `3UTR`: `start > coding_region_end` (+) or `end < coding_region_start` (−).
@@ -72,7 +72,7 @@ The intronic block (13–19) runs for **every** LoF with an `intron_number`, not
 - **Intron motif** (372–402): the intron sequence from the Ensembl API (`Intron->seq`, transcript strand). It is cached on the transcript object, keyed by intron index.
 - **GC_TO_GT_DONOR** compares `feature_seq` of the TranscriptVariationAlleles (transcript strand), and takes the **first two** alleles as `(ref, alt)` (363). On a multi-allelic record this picks the first alt.
 - **NAGNAG** (484–502): `feature_Slice->expand(4,4)` (9 bp for an SNV), reverse-complemented on the − strand. It only fires for SNVs (length 9). The cache key is per variation feature, not per transcript: the first transcript's strand decides for all transcripts of that variant (cached at 489–493). **This is a cross-transcript side effect to reproduce.**
-- **Ancestral allele** (525–545): shells out `samtools faidx <fa> <seq_region_name>:<start>-<end>`. Any failure (wrong chromosome name, no samtools) gives an empty string, so the filter is silently off (our production case, Findings so far (2026-11-30)).
+- **Ancestral allele** (525–545): shells out `samtools faidx <fa> <seq_region_name>:<start>-<end>`. Any failure gives an empty string, so the filter is silently off. In production the failure is that `samtools` is not in the `ensembl-vep:release_115.0` image (`Can't exec "samtools"` at line 539, confirmed in the oracle). The chromosome name is not a problem inside VEP: VEP renames the input's `chr21` to `21` before plugins see the variant.
 - **PhyloCSF** (547–561): `SELECT * FROM phylocsf_summary WHERE transcript = ? AND exon = ?` with the **unversioned** stable ID and the exon *number* (1-based, transcript order). Values print as Perl stringifies the SQLite REAL (`-56.769`).
 - **Number formatting**: Perl stringifies numbers with `%.15g` (`PERCENTILE:0.690265486725664`, `GERP_DIST:-466.968362774235`). Integers print bare.
 - **Separators**: the plugin joins with `,`. VEP's VCF writer then turns `,` into `&` inside CSQ (production shows `&`). Tab output keeps `,`.

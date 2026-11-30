@@ -14,13 +14,14 @@ Roadmap for loftee, written 2026-11-30 before any code. Each phase ends at a gat
 ## Phase 1: specification and oracle
 
 - [ ] Turn [LOFTEE v1 rules](RULES.md) into test cases (T1), one per rule and branch
-- [ ] Oracle container: ensembl-vep 115 + LOFTEE `grch38` + Bio::DB::BigWig + samtools. Two settings: `ghfc` as deployed, and `grch38` corrected
-- [ ] Perl harness: `get_interval_gerp` on chosen intervals; dump of the Ensembl transcript fields the plugin reads (cache 112)
+- [x] Oracle container: `loftee-oracle:vep115-grch38` (VEP 115 + LOFTEE `grch38` + samtools off PATH); settings `deployed` and `corrected` (`oracle/vep/`, 2026-11-30)
+- [x] Perl harness: `oracle/gerp/gerp_probe.pl` (GERP), and `oracle/vep/LoFProbe.pm`, a VEP plugin that records every Ensembl field LOFTEE reads (2026-11-30)
 - [x] bigWig summary path: exact below 80 bp, zoom levels above; reversed intervals swapped; no data counts 0 (`oracle/gerp/README.md`, 2026-11-30)
 - [x] Why ANC_ALLELE is off in production: no `samtools` in `ensembl-vep:release_115.0` (2026-11-30); chromosome naming still to check in the oracle
-- [ ] Settle the remaining open points: `cds_end` and slice start for indels, the VCF's chromosome name as seen by the plugin
-- [ ] Generate T2 (exhaustive panel) and T4 (chr21–22); run the oracle; store the outputs as golden files
-- [ ] Report the ANC_ALLELE finding to ghfc-ngs (fix the ini or VEP `--synonyms`), whatever happens to this project
+- [x] Remaining open points: `cds_end` and slice start for indels (in docs/RULES.md); VEP renames `chr21` to `21` before plugins (2026-11-30)
+- [x] First T2 panel: 24 chr21/22 transcripts, 150,260 variants, 161,718 LoF transcript rows, both settings (identical but for 1 `ANC_ALLELE`) (2026-11-30)
+- [ ] Larger T2 panel (~500 edge-case transcripts genome-wide, full cache now copied) and T4 (all of chr21–22); decide where golden outputs live (113 MB VCF + 449 MB probe per run: not in git)
+- [ ] ANC_ALLELE in ghfc-ngs: fixed on branch `vep-samtools` (VEP image with samtools, `fcliquet/ensembl-vep:release_115.0-samtools`), image push and PR pending (2026-11-30)
 
 ## Phase 2: core GRCh38, Mode A (VEP input)
 
