@@ -4,10 +4,11 @@ Roadmap for loftee, written 2026-11-30 before any code. Each phase ends at a gat
 
 ## Phase 0: setup
 
-- [ ] Create the private GitHub repository `fcliquet/loftee` (`gh repo create fcliquet/loftee --private`)
-- [ ] Rust workspace (crates in [Technical description](DESIGN.md)), GitHub Actions: fmt, clippy, unit tests (T1); large test data outside git
-- [ ] LICENSE: Apache-2.0 (LOFTEE `grch38` is Apache-2.0, `master` MIT), upstream notices in NOTICE; check the MaxEntScan terms
-- [ ] Pin the reference: LOFTEE `grch38` commit (= `tools/loftee-1.0.4_GRCh38`), `master` for GRCh37; fastVEP crates at a release tag
+- [x] Create the private GitHub repository `fcliquet/loftee` (2026-11-30)
+- [x] Rust workspace (crates in [Design](DESIGN.md)), GitHub Actions: fmt, clippy, unit tests; large test data outside git (2026-11-30)
+- [x] LICENSE: Apache-2.0 (LOFTEE `grch38` is Apache-2.0, `master` MIT), upstream notices in NOTICE (2026-11-30)
+- [ ] Check the MaxEntScan terms (phase 6 only)
+- [x] Pin the reference: see [REFERENCE.md](REFERENCE.md) (2026-11-30)
 - [ ] Resources dir in the project: GERP bigWig, `human_ancestor.fa.gz` (+fai, gzi), `loftee.sql`, Ensembl 112 GFF3 and FASTA (Freddy copies them on request; large files stay out of git)
 
 ## Phase 1: specification and oracle
