@@ -15,7 +15,8 @@ The reference loftee is compared with: the real VEP + LOFTEE plugin, as producti
 | `resume_chunk.py` | resume a stopped run (`split`), cut long inputs into pieces (`cut`), merge the pieces back in order (`merge`), drop half-written lines (`trim`) |
 | `extract_golden.py` | compact golden files from a run: LoF rows, LOFTEE inputs, transcript geometry |
 | `t1_seeds.py` | T1 seeds: real rows per rule branch, strand and variant class, and the branches not reached |
-| `golden/` | the golden files (in git): `panel_chr21_22`, `anc_targets`, `smoke_complete_cds` (check_complete_cds on), `small_intron_dels`, `t1_seeds.tsv`; T2 and T4 are too big for git (see docs/ROADMAP.md) |
+| `golden/` | the golden files (in git): `panel_chr21_22`, `anc_targets`, `smoke_complete_cds` (check_complete_cds on), `small_intron_dels`, `t1_seeds.tsv`; T2 and T4 are too big for git: they are assets of the `golden-v1` GitHub release, listed with checksums in `golden/release.sha256` |
+| `fetch_golden.sh` | downloads release golden files into `data/golden/` and checks them, e.g. `oracle/fetch_golden.sh 't2_*'` (needs `gh` with access to the repository) |
 
 ```bash
 docker build --platform linux/amd64 -t loftee-oracle:vep115-grch38 oracle/vep

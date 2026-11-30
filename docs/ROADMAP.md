@@ -26,7 +26,7 @@ Roadmap for loftee, written 2026-11-30 before any code. Each phase ends at a gat
 - [x] T2 panel: 405 edge-case transcripts genome-wide (`select_t2.py`), 2,393,905 variants, 5,922,923 LoF transcript rows on 2,481 transcripts, setting `corrected`; every reachable branch now has seed rows (2026-11-30)
 - [x] SMALL_INTRON: Ensembl 112's only introns < 15 bp are 1–5 bp, and VEP never gives a LoF row inside one; deletions of 2–12 bp spanning them reach it (`make_small_intron_dels.py`, 1,428 of 1,645 LoF rows) (2026-11-30)
 - [ ] T4 (all 2,772 protein-coding transcripts of chr21–22, 5,466,330 variants)
-- [ ] Decide where the T2/T4 golden files live (T2: 142 MB gzipped; T4 about 2.3x that)
+- [x] Large golden files live as assets of the `golden-v1` GitHub release, checksums in `oracle/golden/release.sha256`, fetched by `oracle/fetch_golden.sh` (T2 uploaded 2026-12-01)
 - [x] ANC_ALLELE in ghfc-ngs: VEP image with samtools, bourgeron-lab/ghfc-ngs#73 merged (2026-11-30)
 
 ## Phase 2: core GRCh38, Mode A (VEP input)
