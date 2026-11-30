@@ -21,7 +21,7 @@ Roadmap for loftee, written 2026-11-30 before any code. Each phase ends at a gat
 - [x] Remaining open points: `cds_end` and slice start for indels (in docs/RULES.md); VEP renames `chr21` to `21` before plugins (2026-11-30)
 - [x] First T2 panel: 24 chr21/22 transcripts, 150,260 variants, 161,718 LoF transcript rows, both settings (identical but for 1 `ANC_ALLELE`) (2026-11-30)
 - [ ] Larger T2 panel (~500 edge-case transcripts genome-wide, full cache now copied) and T4 (all of chr21–22); decide where golden outputs live (113 MB VCF + 449 MB probe per run: not in git)
-- [ ] ANC_ALLELE in ghfc-ngs: fixed on branch `vep-samtools` (VEP image with samtools, `fcliquet/ensembl-vep:release_115.0-samtools`), image push and PR pending (2026-11-30)
+- [ ] ANC_ALLELE in ghfc-ngs: image `fcliquet/ensembl-vep:release_115.0-samtools` pushed, PR bourgeron-lab/ghfc-ngs#73 open (2026-11-30); done when merged
 
 ## Phase 2: core GRCh38, Mode A (VEP input)
 
