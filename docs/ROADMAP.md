@@ -25,8 +25,8 @@ Roadmap for loftee, written 2026-11-30 before any code. Each phase ends at a gat
 - [x] First T2 panel: 24 chr21/22 transcripts, 150,260 variants, 161,718 LoF transcript rows, both settings (identical but for 1 `ANC_ALLELE`) (2026-11-30)
 - [x] T2 panel: 405 edge-case transcripts genome-wide (`select_t2.py`), 2,393,905 variants, 5,922,923 LoF transcript rows on 2,481 transcripts, setting `corrected`; every reachable branch now has seed rows (2026-11-30)
 - [x] SMALL_INTRON: Ensembl 112's only introns < 15 bp are 1–5 bp, and VEP never gives a LoF row inside one; deletions of 2–12 bp spanning them reach it (`make_small_intron_dels.py`, 1,428 of 1,645 LoF rows) (2026-11-30)
-- [ ] T4 (all 2,772 protein-coding transcripts of chr21–22, 5,466,330 variants)
-- [x] Large golden files live as assets of the `golden-v1` GitHub release, checksums in `oracle/golden/release.sha256`, fetched by `oracle/fetch_golden.sh` (T2 uploaded 2026-12-01)
+- [x] T4: all 2,772 protein-coding transcripts of chr21–22 with a CDS, 5,466,330 variants, 7,066,543 LoF rows on the 2,008 GENCODE-basic transcripts VEP's cache has (2026-12-01)
+- [x] Large golden files live as assets of the `golden-v1` GitHub release, checksums in `oracle/golden/release.sha256`, fetched by `oracle/fetch_golden.sh` (T2 and T4, 2026-12-01)
 - [x] ANC_ALLELE in ghfc-ngs: VEP image with samtools, bourgeron-lab/ghfc-ngs#73 merged (2026-11-30)
 
 ## Phase 2: core GRCh38, Mode A (VEP input)
@@ -49,6 +49,7 @@ Roadmap for loftee, written 2026-11-30 before any code. Each phase ends at a gat
 ## Phase 3: fastVEP end to end (Mode B)
 
 - [ ] Run fastVEP (Ensembl 112 GFF3, `--cache-dir` for known variants) and loftee on T2–T4; classify every difference against fastVEP's `VEP_DIVERGENCE.md`
+- [ ] Expected extra rows: 22 GENCODE-basic coding transcripts of chr21–22 (1.1%: readthroughs, novel proteins, gene/pseudogene loci) are in the Ensembl 112 GFF3 but not in production's VEP 112 cache, so fastVEP on the GFF3 annotates transcripts VEP never shows
 - [ ] T5: gnomAD v4.1 `vep` field, Ensembl 105 GFF3 (needs gnomAD's exact LOFTEE parameters)
 - [ ] `LOFTEE` process in ghfc-ngs after fastVEP (behind a param, VEP kept as default); pywombat tables compared on a few families: same `VEP_LoF*` columns
 - [ ] **Gate**: Mode B differences all explained; the Wombat `rare_high_impact`/`rare_homalt` tables equal, or differing only where fastVEP's consequences differ
