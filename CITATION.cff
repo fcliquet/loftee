@@ -1,0 +1,55 @@
+cff-version: 1.2.0
+message: >-
+  loftee reimplements the LOFTEE VEP plugin and adds no method of its own. If you use it,
+  please cite LOFTEE (Karczewski et al. 2020), the preferred citation below, and LOFTEE-2
+  (Guez et al. 2026) when you use the features drawn from it.
+title: "loftee: a standalone reimplementation of the LOFTEE VEP plugin"
+type: software
+authors:
+  - family-names: Cliquet
+    given-names: Freddy
+repository-code: "https://github.com/fcliquet/loftee"
+license: Apache-2.0
+preferred-citation:
+  type: article
+  title: "The mutational constraint spectrum quantified from variation in 141,456 humans"
+  authors:
+    - family-names: Karczewski
+      given-names: Konrad J.
+    - family-names: Francioli
+      given-names: Laurent C.
+    - family-names: Tiao
+      given-names: Grace
+    - name: "et al."
+  journal: Nature
+  volume: 581
+  issue: 7809
+  start: 434
+  end: 443
+  year: 2020
+  month: 5
+  doi: 10.1038/s41586-020-2308-7
+  url: "https://www.nature.com/articles/s41586-020-2308-7"
+references:
+  - type: software
+    title: "LOFTEE (Loss-Of-Function Transcript Effect Estimator)"
+    authors:
+      - family-names: Karczewski
+        given-names: Konrad J.
+    repository-code: "https://github.com/konradjk/loftee"
+  - type: article
+    title: "Integrating 730,947 exome sequences with clinical literature improves gene discovery"
+    authors:
+      - family-names: Guez
+        given-names: Jeremy
+      - family-names: Goodrich
+        given-names: Julia K.
+      - family-names: Moldovan
+        given-names: Mikhail A.
+      - name: "et al."
+    journal: medRxiv
+    status: preprint
+    year: 2026
+    month: 3
+    doi: 10.64898/2026.03.23.26349081
+    url: "https://www.medrxiv.org/content/10.64898/2026.03.23.26349081v1"

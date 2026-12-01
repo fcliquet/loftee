@@ -2,9 +2,33 @@
 
 A standalone, fast reimplementation of the [LOFTEE](https://github.com/konradjk/loftee) VEP plugin (`LoF.pm`, Konrad Karczewski), to run **after [fastVEP](https://github.com/Huang-lab/fastVEP)**, which has no plugin API, or after VEP without the plugin.
 
+loftee is an independent reimplementation, not affiliated with or endorsed by the authors of
+LOFTEE. The method is theirs: **if you use loftee, cite LOFTEE** (see [Citing](#citing)).
+
 It reads an annotated VCF/BCF and appends `LoF`, `LoF_filter`, `LoF_flags` and `LoF_info` to each CSQ entry, as VEP writes them, so tools that read the plugin's output (`bcftools +split-vep`, pywombat) need no change.
 
-**Status**: phase 3 under way. `loftee annotate` reproduces the plugin with `--compat` (every one of 40 M oracle CSQ entries and 25.7 M production ones). After fastVEP (Mode B), it gives the plugin's output wherever fastVEP gives the same consequence as VEP; the remaining differences are fastVEP's, at start and stop codons and in the transcript set. Next: the `LOFTEE` process in ghfc-ngs. See [docs/ROADMAP.md](docs/ROADMAP.md).
+**Status**: phase 3 under way. `loftee annotate` reproduces the plugin with `--compat` (every one of 40 M oracle CSQ entries and 25.7 M production ones). After fastVEP (Mode B), it gives the plugin's output wherever fastVEP gives the same consequence as VEP; the remaining differences are fastVEP's, at start and stop codons and in the transcript set. See [docs/ROADMAP.md](docs/ROADMAP.md).
+
+## Citing
+
+loftee implements the LOFTEE rules; it adds no method of its own. Results produced with it are
+LOFTEE results, so please cite the original work:
+
+- **LOFTEE** (the plugin loftee reproduces, v1):
+  Karczewski KJ, Francioli LC, Tiao G, *et al.* The mutational constraint spectrum quantified from
+  variation in 141,456 humans. *Nature* **581**, 434–443 (2020).
+  [doi:10.1038/s41586-020-2308-7](https://doi.org/10.1038/s41586-020-2308-7) ·
+  code: [github.com/konradjk/loftee](https://github.com/konradjk/loftee)
+- **LOFTEE-2**, its successor, which loftee's planned extras draw on
+  ([roadmap phase 7](docs/ROADMAP.md#phase-7-extras-not-decided)); cite it as well when you use them:
+  Guez J, Goodrich JK, Moldovan MA, *et al.* Integrating 730,947 exome sequences with clinical
+  literature improves gene discovery. *medRxiv* (2026), preprint.
+  [doi:10.64898/2026.03.23.26349081](https://doi.org/10.64898/2026.03.23.26349081)
+
+[`CITATION.cff`](CITATION.cff) holds the same references, so GitHub's "Cite this repository" gives
+the LOFTEE paper. To name the tool you ran, mention loftee and its version (`loftee --version`; the
+output's `##LoF_mode` header also records the fixes in force), and fastVEP if it made the
+consequences.
 
 ## Behaviour
 
