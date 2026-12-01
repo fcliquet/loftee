@@ -1,6 +1,6 @@
 //! `loftee annotate`, `strip` and `compare`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, BufWriter, Write};
 use std::path::{Path, PathBuf};
@@ -299,16 +299,21 @@ pub fn strip_command(args: &[String]) -> Result<(), String> {
 pub fn compare(args: &[String]) -> Result<bool, String> {
     let mut files = Vec::new();
     let mut show = 10usize;
+    let mut keyed = false;
     let mut it = args.iter();
     while let Some(arg) = it.next() {
         match arg.as_str() {
             "--show" => show = it.next().and_then(|v| v.parse().ok()).unwrap_or(10),
+            "--keyed" => keyed = true,
             f => files.push(f.to_string()),
         }
     }
     let [a, b] = files.as_slice() else {
-        return Err("usage: loftee compare A.vcf B.vcf [--show N]".into());
+        return Err("usage: loftee compare A.vcf B.vcf [--keyed] [--show N]".into());
     };
+    if keyed {
+        return compare_keyed(a, b, show);
+    }
     let mut ra = Side::open(a)?;
     let mut rb = Side::open(b)?;
     let (mut entries, mut equal, mut shown) = (0u64, 0u64, 0usize);
@@ -421,4 +426,165 @@ impl Side {
         }
         Ok(Some(Rec { key, entries }))
     }
+}
+
+/// One CSQ entry for the keyed comparison: the fields that decide LOFTEE's
+/// inputs, and the LoF fields.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct KeyedEntry {
+    inputs: [String; 4],
+    lof: [String; 4],
+}
+
+/// Reads every CSQ entry of a file, keyed by CHROM:POS:REF:ALT, allele and
+/// unversioned transcript.
+fn read_keyed(path: &str) -> Result<HashMap<(String, String), KeyedEntry>, String> {
+    let mut lines = open_input(Some(path))?;
+    let mut line = String::new();
+    let mut idx: Option<Vec<usize>> = None;
+    let mut out = HashMap::new();
+    loop {
+        line.clear();
+        if lines.read_line(&mut line).map_err(|e| e.to_string())? == 0 {
+            break;
+        }
+        if line.starts_with("##INFO=<ID=CSQ,") {
+            let names = csq_field_names(line.trim_end())?;
+            let pos = |n: &str| {
+                names
+                    .iter()
+                    .position(|f| f == n)
+                    .ok_or(format!("{path}: CSQ has no {n}"))
+            };
+            idx = Some(vec![
+                pos("Allele")?,
+                pos("Feature")?,
+                pos("Consequence")?,
+                pos("EXON")?,
+                pos("INTRON")?,
+                pos("CDS_position")?,
+                pos("LoF")?,
+                pos("LoF_filter")?,
+                pos("LoF_flags")?,
+                pos("LoF_info")?,
+            ]);
+            continue;
+        }
+        if line.starts_with('#') {
+            continue;
+        }
+        let idx = idx.as_ref().ok_or(format!("{path}: no CSQ header line"))?;
+        let cols: Vec<&str> = line.trim_end_matches('\n').splitn(9, '\t').collect();
+        let key = format!(
+            "{}:{}:{}:{}",
+            loftee_core::contig::canonical(cols[0]),
+            cols[1],
+            cols[3],
+            cols[4]
+        );
+        let Some(csq) = cols
+            .get(7)
+            .and_then(|i| i.split(';').find_map(|x| x.strip_prefix("CSQ=")))
+        else {
+            continue;
+        };
+        for e in csq.split(',') {
+            let f: Vec<&str> = e.split('|').collect();
+            let g = |i: usize| f.get(idx[i]).copied().unwrap_or("").to_string();
+            let feature = g(1);
+            if !feature.starts_with("ENS") {
+                continue;
+            }
+            let tx = feature.split('.').next().unwrap_or("").to_string();
+            let entry = KeyedEntry {
+                inputs: [
+                    g(2),
+                    g(3),
+                    g(4),
+                    g(5).split('/').next().unwrap_or("").to_string(),
+                ],
+                lof: [g(6), g(7), g(8), g(9)],
+            };
+            out.insert((key.clone(), format!("{}|{tx}", g(0))), entry);
+        }
+    }
+    Ok(out)
+}
+
+/// `loftee compare --keyed A B`: two files annotated from the same variants
+/// by different annotators (VEP and fastVEP), matched by variant, allele and
+/// transcript. LoF differences are split by whether the annotators gave
+/// LOFTEE the same inputs (consequence, exon, intron, CDS position).
+fn compare_keyed(a: &str, b: &str, show: usize) -> Result<bool, String> {
+    let ka = read_keyed(a)?;
+    let kb = read_keyed(b)?;
+    let lof = |e: &KeyedEntry| !e.lof[0].is_empty();
+    let only_a = ka
+        .iter()
+        .filter(|(k, e)| lof(e) && !kb.contains_key(*k))
+        .count();
+    let only_b = kb
+        .iter()
+        .filter(|(k, e)| lof(e) && !ka.contains_key(*k))
+        .count();
+    let (mut both, mut equal, mut same_inputs, mut other_inputs, mut shown) = (0, 0, 0, 0, 0);
+    let mut changes: BTreeMap<String, u64> = BTreeMap::new();
+    let mut input_changes: BTreeMap<String, u64> = BTreeMap::new();
+    let mut keys: Vec<&(String, String)> = ka.keys().collect();
+    keys.sort();
+    for k in keys {
+        let ea = &ka[k];
+        let Some(eb) = kb.get(k) else { continue };
+        if !lof(ea) && !lof(eb) {
+            continue;
+        }
+        both += 1;
+        if ea.lof == eb.lof {
+            equal += 1;
+            continue;
+        }
+        let same = ea.inputs == eb.inputs;
+        if same {
+            same_inputs += 1;
+            if shown < show {
+                shown += 1;
+                eprintln!(
+                    "same inputs, LoF differs: {} {}\n  A {:?}\n  B {:?}",
+                    k.0, k.1, ea, eb
+                );
+            }
+        } else {
+            other_inputs += 1;
+            let names = ["Consequence", "EXON", "INTRON", "CDS_position"];
+            let what: Vec<&str> = (0..4)
+                .filter(|&i| ea.inputs[i] != eb.inputs[i])
+                .map(|i| names[i])
+                .collect();
+            let detail = if ea.inputs[0] != eb.inputs[0] {
+                format!(": {} -> {}", ea.inputs[0], eb.inputs[0])
+            } else {
+                String::new()
+            };
+            *input_changes
+                .entry(format!("{}{detail}", what.join("+")))
+                .or_default() += 1;
+        }
+        for (i, name) in LOF_FIELDS.iter().enumerate() {
+            for c in token_changes(&ea.lof[i], &eb.lof[i]) {
+                let tag = if same { "same inputs" } else { "inputs differ" };
+                *changes.entry(format!("{tag}: {name} {c}")).or_default() += 1;
+            }
+        }
+    }
+    println!(
+        "LoF entries: {both} in both ({equal} equal, {same_inputs} differ with the same inputs, \
+         {other_inputs} differ where the annotators disagree), {only_a} only in A, {only_b} only in B"
+    );
+    for (c, n) in &input_changes {
+        println!("  {n:>9}  inputs differ: {c}");
+    }
+    for (c, n) in &changes {
+        println!("  {n:>9}  {c}");
+    }
+    Ok(same_inputs == 0)
 }

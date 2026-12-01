@@ -69,11 +69,16 @@ Roadmap for loftee, written 2026-11-30 before any code. Each phase ends at a gat
 
 ## Phase 3: fastVEP end to end (Mode B)
 
-- [ ] Run fastVEP (Ensembl 112 GFF3, `--cache-dir` for known variants) and loftee on T2–T4; classify every difference against fastVEP's `VEP_DIVERGENCE.md`
-- [ ] Expected extra rows: 22 GENCODE-basic coding transcripts of chr21–22 (1.1%: readthroughs, novel proteins, gene/pseudogene loci) are in the Ensembl 112 GFF3 but not in production's VEP 112 cache, so fastVEP on the GFF3 annotates transcripts VEP never shows
+- [x] fastVEP v0.6.2 (`Huang-lab/fastVEP`, built from source) on the records of the oracle outputs, Ensembl 112 GFF3 filtered to GENCODE basic (`oracle/fastvep/gff3_basic.py`: fastVEP has no `--gencode_basic`), `--exclude-readthrough --exclude-artifact`; then `loftee annotate --compat`; compared by variant, allele and transcript (`loftee compare --keyed`, `oracle/fastvep/mode_b.sh`) (2026-12-01)
+- [x] **T2+T4: 12,988,494 LoF entries in both, 12,966,760 identical, 0 differing where VEP and fastVEP give LOFTEE the same inputs** (consequence, exon, intron, CDS position). Every difference is upstream of loftee (2026-12-01):
+  - 21,734 entries where fastVEP's consequence differs, all indels at a start or stop codon: fastVEP ports VEP release 116's terminator predicates and its divergences 13–14 (`VEP_DIVERGENCE.md`), production runs VEP 115. `frameshift_variant&stop_lost` → `stop_lost` (9,785) or `stop_retained_variant` (2,514), `inframe_insertion&stop_retained_variant` → `frameshift_variant` (6,668, a 1-bp insertion before the stop that VEP 115 reads as in frame), `frameshift_variant&start_lost&start_retained_variant` → `start_retained_variant` (2,278), and the same with `splice_region_variant` (489). Net for LoF: 14,965 calls lost, 6,769 gained;
+  - 113,967 entries only from fastVEP: GENCODE-basic transcripts of the GFF3 that VEP's 112 cache lacks (19 transcripts in T2 a alone);
+  - 7,741 entries only from VEP: two transcripts on `chr16_KI270728v1_random`, whose sequence fastVEP cannot read (the FASTA has UCSC names, the GFF3 `KI270728.1`), so it gives them no coding consequence. A fastVEP contig-naming gap.
+- [x] **T3 (36 production families, `--vep-hgvs yes`, no ancestor, as deployed): 4,102 LoF entries in both, 4,093 identical, 0 differing with the same inputs**; 9 production calls lost (start/stop indels as above), 23 gained (transcripts missing from the cache), none only in production (2026-12-01)
+- [ ] Report to fastVEP: UCSC names of unplaced contigs in the FASTA; `--gencode_basic`
 - [ ] T5: gnomAD v4.1 `vep` field, Ensembl 105 GFF3 (needs gnomAD's exact LOFTEE parameters)
 - [ ] `LOFTEE` process in ghfc-ngs after fastVEP (behind a param, VEP kept as default); pywombat tables compared on a few families: same `VEP_LoF*` columns
-- [ ] **Gate**: Mode B differences all explained; the Wombat `rare_high_impact`/`rare_homalt` tables equal, or differing only where fastVEP's consequences differ
+- [ ] **Gate**: Mode B differences all explained (done on T2–T4 and T3); the Wombat `rare_high_impact`/`rare_homalt` tables equal, or differing only where fastVEP's consequences differ
 
 ## Phase 4: packs and speed
 

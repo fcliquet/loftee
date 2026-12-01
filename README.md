@@ -4,7 +4,7 @@ A standalone, fast reimplementation of the [LOFTEE](https://github.com/konradjk/
 
 It reads an annotated VCF/BCF and appends `LoF`, `LoF_filter`, `LoF_flags` and `LoF_info` to each CSQ entry, as VEP writes them, so tools that read the plugin's output (`bcftools +split-vep`, pywombat) need no change.
 
-**Status**: phase 2 done (2026-12-01). `loftee annotate` reproduces the plugin with `--compat`: every one of 40 M CSQ entries of the oracle panels, and of 25.7 M in 36 production families. The defaults fix upstream bugs, and compute GERP_DIST exactly. Next: fastVEP end to end (phase 3). See [docs/ROADMAP.md](docs/ROADMAP.md).
+**Status**: phase 3 under way. `loftee annotate` reproduces the plugin with `--compat` (every one of 40 M oracle CSQ entries and 25.7 M production ones). After fastVEP (Mode B), it gives the plugin's output wherever fastVEP gives the same consequence as VEP; the remaining differences are fastVEP's, at start and stop codons and in the transcript set. Next: the `LOFTEE` process in ghfc-ngs. See [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Behaviour
 
@@ -32,6 +32,8 @@ loftee explain chr21:30501872:TC:T --gff3 ... --resources resources/ -i in.vep.v
 # remove LoF fields, compare two annotated files
 loftee strip -i vep_loftee.vcf.gz -o stripped.vcf
 loftee compare a.vcf.gz b.vcf.gz
+# two annotators on the same variants (VEP+LOFTEE against fastVEP+loftee)
+loftee compare --keyed vep_loftee.vcf.gz fastvep_loftee.vcf.gz
 ```
 
 `--resources DIR` finds `gerp_conservation_scores.homo_sapiens.GRCh38.bw`, `loftee.sql`, `human_ancestor.fa.gz` and `GRCh38.fasta` by name; `--gerp-bigwig`, `--conservation`, `--human-ancestor` and `--fasta` give them one by one. By default every one is required; `--compat` runs without the missing ones, as the plugin does.
