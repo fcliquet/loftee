@@ -15,6 +15,10 @@ loftee-core = { path = "crates/loftee-core" }
 loftee-kent = { path = "crates/loftee-kent" }
 loftee-resources = { path = "crates/loftee-resources" }
 flate2 = "1"
+loftee-io = { path = "crates/loftee-io" }
+fastvep-cache = { git = "https://github.com/Huang-lab/fastVEP", rev = "cc741302e3ce4b39f55d9ff39a0440974dbb76f3" }
+fastvep-genome = { git = "https://github.com/Huang-lab/fastVEP", rev = "cc741302e3ce4b39f55d9ff39a0440974dbb76f3" }
+fastvep-core = { git = "https://github.com/Huang-lab/fastVEP", rev = "cc741302e3ce4b39f55d9ff39a0440974dbb76f3" }
 rusqlite = { version = "0.32", features = ["bundled"] }
 
 [workspace.lints.rust]

@@ -1,0 +1,183 @@
+//! Transcript models read with fastVEP's own GFF3 reader (`fastvep-cache`),
+//! so loftee and fastVEP see the same transcripts, turned into what the rules
+//! read ([`loftee_core::Transcript`]).
+//!
+//! Ensembl's GFF3 leaves out the `cds_start_NF`/`cds_end_NF` tags. fastVEP
+//! reads them off the sequence once the CDS is built
+//! (`Transcript::build_sequences`), as Ensembl's database records them; that
+//! needs the reference FASTA.
+
+use std::collections::HashMap;
+use std::fs::File;
+use std::path::Path;
+
+use fastvep_core::Strand;
+use flate2::read::MultiGzDecoder;
+use loftee_core::Transcript;
+
+/// One transcript and its version.
+#[derive(Debug, Clone)]
+pub struct Model {
+    /// Version of the stable id, as in the CSQ `Feature` (`ENST...`.`3`).
+    pub version: Option<u32>,
+    /// What the rules read.
+    pub transcript: Transcript,
+}
+
+/// The transcripts of one GFF3, by unversioned stable id.
+#[derive(Debug, Default)]
+pub struct TranscriptSet {
+    by_id: HashMap<String, Model>,
+}
+
+impl TranscriptSet {
+    /// The model of a CSQ `Feature` (`ENST00000334151.3` or unversioned).
+    pub fn get(&self, feature: &str) -> Option<&Model> {
+        let id = feature.split('.').next().unwrap_or(feature);
+        self.by_id.get(id)
+    }
+
+    /// Number of transcripts.
+    pub fn len(&self) -> usize {
+        self.by_id.len()
+    }
+
+    /// Whether the set is empty.
+    pub fn is_empty(&self) -> bool {
+        self.by_id.is_empty()
+    }
+
+    /// Every model, in no particular order.
+    pub fn iter(&self) -> impl Iterator<Item = (&str, &Model)> {
+        self.by_id.iter().map(|(k, v)| (k.as_str(), v))
+    }
+}
+
+/// The `cds_start_NF` / `cds_end_NF` tags of an Ensembl GTF, by transcript.
+/// Ensembl's GFF3 drops them; its GTF keeps them as VEP's cache has them.
+pub type NfTags = HashMap<String, (bool, bool)>;
+
+/// Reads the `cds_*_NF` tags of every transcript line of a GTF (plain or gzip).
+pub fn load_gtf_nf_tags(path: &Path) -> Result<NfTags, String> {
+    use std::io::{BufRead, BufReader, Read};
+    let file = File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let reader: Box<dyn Read> = if path.extension().is_some_and(|e| e == "gz") {
+        Box::new(MultiGzDecoder::new(file))
+    } else {
+        Box::new(file)
+    };
+    let mut tags = HashMap::new();
+    for line in BufReader::new(reader).lines() {
+        let line = line.map_err(|e| format!("{}: {e}", path.display()))?;
+        let mut f = line.splitn(9, '\t');
+        if f.nth(2) != Some("transcript") {
+            continue;
+        }
+        let Some(attrs) = f.nth(5) else { continue };
+        let Some(id) = attrs
+            .split("transcript_id \"")
+            .nth(1)
+            .and_then(|r| r.split('"').next())
+        else {
+            continue;
+        };
+        tags.insert(
+            id.to_string(),
+            (
+                attrs.contains("tag \"cds_start_NF\""),
+                attrs.contains("tag \"cds_end_NF\""),
+            ),
+        );
+    }
+    Ok(tags)
+}
+
+/// Reads a GFF3 (plain or gzip). `fetch` gives reference bases (contig as
+/// the GFF3 names it, 1-based closed); with it, protein-coding transcripts
+/// get their translateable length, and `cds_*_NF` tags read off the sequence
+/// as fastVEP does. `gtf_tags`, when given, sets the tags instead: on the
+/// oracle's 5,166 transcripts the GTF agrees with VEP's cache and the
+/// sequence does not on 10.
+pub fn load_gff3<F>(
+    path: &Path,
+    fetch: Option<F>,
+    gtf_tags: Option<&NfTags>,
+) -> Result<TranscriptSet, String>
+where
+    F: Fn(&str, u64, u64) -> Result<Vec<u8>, String>,
+{
+    let file = File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let gz = path.extension().is_some_and(|e| e == "gz");
+    let parsed = if gz {
+        fastvep_cache::gff::parse_gff3(MultiGzDecoder::new(file))
+    } else {
+        fastvep_cache::gff::parse_gff3(file)
+    }
+    .map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut by_id = HashMap::with_capacity(parsed.len());
+    for mut tr in parsed {
+        let coding = &*tr.biotype == "protein_coding";
+        let mut tags_known = false;
+        if coding {
+            if let Some(fetch) = &fetch {
+                tr.build_sequences(fetch)
+                    .map_err(|e| format!("{}: {e}", tr.stable_id))?;
+                tags_known = true;
+            }
+        }
+        let mut model = convert(&tr, tags_known);
+        if let Some(tags) = gtf_tags {
+            let (start_nf, end_nf) = tags.get(&*tr.stable_id).copied().unwrap_or_default();
+            model.transcript.cds_start_nf = Some(start_nf);
+            model.transcript.cds_end_nf = Some(end_nf);
+        }
+        by_id.insert(tr.stable_id.to_string(), model);
+    }
+    Ok(TranscriptSet { by_id })
+}
+
+/// fastVEP's transcript as the Ensembl API gives it to LOFTEE.
+fn convert(tr: &fastvep_genome::Transcript, tags_known: bool) -> Model {
+    let strand: i8 = match tr.strand {
+        Strand::Forward => 1,
+        Strand::Reverse => -1,
+    };
+    let mut exons: Vec<(i64, i64)> = tr
+        .exons
+        .iter()
+        .map(|e| (e.start as i64, e.end as i64))
+        .collect();
+    exons.sort_by_key(|&(s, _)| s);
+    if strand == -1 {
+        exons.reverse();
+    }
+    let introns = exons
+        .windows(2)
+        .map(|w| {
+            if strand == 1 {
+                (w[0].1 + 1, w[1].0 - 1)
+            } else {
+                (w[1].1 + 1, w[0].0 - 1)
+            }
+        })
+        .collect();
+    let flag = |name: &str| tags_known.then(|| tr.flags.iter().any(|f| f == name));
+    Model {
+        version: tr.version,
+        transcript: Transcript {
+            stable_id: tr.stable_id.to_string(),
+            chrom: tr.chromosome.to_string(),
+            strand,
+            biotype: tr.biotype.to_string(),
+            coding_region_start: tr.coding_region_start.map(|v| v as i64),
+            coding_region_end: tr.coding_region_end.map(|v| v as i64),
+            cdna_coding_start: tr.cdna_coding_start.map(|v| v as i64),
+            cdna_coding_end: tr.cdna_coding_end.map(|v| v as i64),
+            translateable_len: tr.translateable_seq.as_ref().map(|s| s.len() as i64),
+            exons,
+            introns,
+            cds_start_nf: flag("cds_start_NF"),
+            cds_end_nf: flag("cds_end_NF"),
+        },
+    }
+}

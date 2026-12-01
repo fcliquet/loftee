@@ -4,6 +4,8 @@ use std::process::ExitCode;
 
 use loftee_core::{Fix, FixSet};
 
+mod check_models;
+mod commands;
 mod replay;
 
 const USAGE: &str = "\
@@ -23,8 +25,20 @@ Options:
   -h, --help     print this help
   -V, --version  print the version
 
-Only `fixes` works yet: see docs/ROADMAP.md.
+`pack` and `explain` are not written yet: see docs/ROADMAP.md.
+`loftee annotate --help` lists the options of annotate.
 ";
+
+/// Exit code and message of a command that returns nothing.
+fn report(result: Result<(), String>) -> ExitCode {
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("loftee: {e}");
+            ExitCode::from(2)
+        }
+    }
+}
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -42,7 +56,18 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Some("oracle-replay") => oracle_replay(&args[1..]),
-        Some(command @ ("annotate" | "pack" | "explain" | "compare" | "strip")) => {
+        Some("oracle-check-models") => oracle_check_models(&args[1..]),
+        Some("annotate") => report(commands::annotate(&args[1..])),
+        Some("strip") => report(commands::strip_command(&args[1..])),
+        Some("compare") => match commands::compare(&args[1..]) {
+            Ok(true) => ExitCode::SUCCESS,
+            Ok(false) => ExitCode::FAILURE,
+            Err(e) => {
+                eprintln!("loftee compare: {e}");
+                ExitCode::from(2)
+            }
+        },
+        Some(command @ ("pack" | "explain")) => {
             eprintln!("loftee {command}: not implemented yet (see docs/ROADMAP.md)");
             ExitCode::from(2)
         }
@@ -108,6 +133,31 @@ fn oracle_replay(args: &[String]) -> ExitCode {
         Ok(false) => ExitCode::FAILURE,
         Err(e) => {
             eprintln!("loftee oracle-replay: {e}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+/// `loftee oracle-check-models --gff3 FILE [--gtf FILE] [--resources DIR] [--show N] GEOMETRY.tsv.gz...`
+fn oracle_check_models(args: &[String]) -> ExitCode {
+    let (mut gff3, mut resources, mut show, mut files) =
+        (String::new(), "resources".to_string(), 20usize, Vec::new());
+    let mut gtf = None;
+    let mut it = args.iter();
+    while let Some(arg) = it.next() {
+        match arg.as_str() {
+            "--gff3" => gff3 = it.next().cloned().unwrap_or_default(),
+            "--gtf" => gtf = it.next().cloned(),
+            "--resources" => resources = it.next().cloned().unwrap_or_default(),
+            "--show" => show = it.next().and_then(|v| v.parse().ok()).unwrap_or(20),
+            f => files.push(f.to_string()),
+        }
+    }
+    match check_models::run(&gff3, gtf.as_deref(), &resources, &files, show) {
+        Ok(true) => ExitCode::SUCCESS,
+        Ok(false) => ExitCode::FAILURE,
+        Err(e) => {
+            eprintln!("loftee oracle-check-models: {e}");
             ExitCode::from(2)
         }
     }

@@ -24,6 +24,40 @@ pub fn canonical(name: &str) -> String {
     base.to_string()
 }
 
+/// Contig lengths of one input, by its own names: `(input label, name → length)`.
+pub type Lengths = (String, std::collections::HashMap<String, u64>);
+
+/// Checks that the inputs agree on the length of every contig they share
+/// (by [`canonical`] name). A GRCh37 VCF against GRCh38 resources fails here
+/// (upstream #109).
+pub fn check_lengths(inputs: &[Lengths]) -> Result<(), String> {
+    let mut seen: std::collections::HashMap<String, (u64, &str, &str)> = Default::default();
+    let mut problems = Vec::new();
+    for (label, lengths) in inputs {
+        let mut names: Vec<(&String, &u64)> = lengths.iter().collect();
+        names.sort();
+        for (name, &len) in names {
+            match seen.get(&canonical(name)) {
+                Some(&(l, other, other_name)) if l != len => problems.push(format!(
+                    "{name} is {len} bp in the {label}, {other_name} is {l} bp in the {other}"
+                )),
+                Some(_) => {}
+                None => {
+                    seen.insert(canonical(name), (len, label, name));
+                }
+            }
+        }
+    }
+    if problems.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "the inputs disagree on contig lengths (another assembly?): {}",
+            problems.join("; ")
+        ))
+    }
+}
+
 /// Whether two names denote the same contig under [`canonical`].
 pub fn same_contig(a: &str, b: &str) -> bool {
     canonical(a) == canonical(b)
@@ -70,6 +104,30 @@ mod tests {
         assert_eq!(canonical("chr1_KI270762v1_alt"), "KI270762.1");
         assert_eq!(canonical("chrUn_JTFH01000001v1_decoy"), "JTFH01000001.1");
         assert!(same_contig("chrUn_GL000220v1", "GL000220.1"));
+    }
+
+    #[test]
+    fn lengths_must_agree() {
+        let input = |label: &str, pairs: &[(&str, u64)]| -> Lengths {
+            (
+                label.to_string(),
+                pairs.iter().map(|(n, l)| (n.to_string(), *l)).collect(),
+            )
+        };
+        let ok = [
+            input("VCF", &[("chr21", 46709983)]),
+            input("FASTA", &[("21", 46709983), ("22", 50818468)]),
+        ];
+        assert!(check_lengths(&ok).is_ok());
+        let bad = [
+            input("VCF", &[("chr21", 48129895)]),
+            input("FASTA", &[("21", 46709983)]),
+        ];
+        let err = check_lengths(&bad).unwrap_err();
+        assert!(
+            err.contains("48129895") && err.contains("46709983"),
+            "{err}"
+        );
     }
 
     #[test]

@@ -31,8 +31,9 @@ Roadmap for loftee, written 2026-11-30 before any code. Each phase ends at a gat
 
 ## Phase 2: core GRCh38, Mode A (VEP input)
 
-- [ ] Transcript models from GFF3/fastVEP cache, checked against the Perl dump (every protein-coding transcript of Ensembl 112). Next: `fastvep-cache`/`fastvep-genome` v0.6.2 carry every field the rules read
-- [ ] CSQ reading/writing with VEP escaping; LoF columns appended
+- [x] Transcript models through fastVEP's GFF3 reader (`fastvep-cache` pinned at v0.6.2, `loftee-io/src/transcripts.rs`), `cds_start_NF`/`cds_end_NF` from the Ensembl GTF: all 5,166 transcripts the oracle probed equal VEP's in every field the rules read (exons, introns, coding region, cDNA coding start/end, translateable length, tags). The sequence-inferred tags (fastVEP's way, without `--gtf`) differ on 10. The whole GFF3 loads in about 7 s (`loftee oracle-check-models`, 2026-12-01)
+- [ ] The same check on every protein-coding transcript of Ensembl 112 (needs a probe run touching each one)
+- [x] VCF and CSQ reading and writing (`loftee-io/src/vcf.rs`): VEP's trimming into a variation feature, alleles on each strand, `cds_end` from `CDS_position`, the four fields and the plugin's `##LoF*` header lines appended, `##LoF_mode` records version and fixes; plain or gzip/bgzip, stdin/stdout (2026-12-01)
 - [x] Rules (`loftee-core/src/rules.rs`), ported line by line from `LoF.pm`, `gerp_dist.pl`, `utr_splice.pl`, with Perl's `%.15g` number format (2026-12-01):
   - PERCENTILE;
   - GERP distance (original bigWig through the kent port) and 50-bp rule, END_TRUNC;
@@ -50,10 +51,15 @@ Roadmap for loftee, written 2026-11-30 before any code. Each phase ends at a gat
   - `phylocsf-exon-match`: 2,592,766 rows that were `PHYLOCSF_TOO_SHORT` (79%) get scores from the same coding exon of another transcript, 250,924 change score, 3,131 lose a score upstream read from another exon. Flags only, never HC/LC;
   - `phylocsf-flag`: 3,262,343 rows move `PHYLOCSF_TOO_SHORT` from info to flags;
   - `nagnag-strand`, `gc-to-gt-allele`, `anc-multiallelic`: no change on these biallelic panels; T1 covers them
-- [ ] `--compat` and `--compat-<item>` for every fix; contig-name resolver (chr or not, length checks, `--contig-map`)
-- [ ] Fixes on by default: `anc-allele`, `anc-multiallelic`, `missing-resources`, `gc-to-gt-allele`, `nagnag-strand`, `phylocsf-flag`, `phylocsf-exon-match`, `complete-cds`, `options`
-- [ ] `loftee compare`, `strip`, `explain`
-- [ ] **Gate**: Mode A with `--compat` identical on T1–T4 (both oracle settings); every default-mode difference attributed to a named fix; same output from `chr` and non-`chr` copies of T3; canary and determinism gates
+- [x] `loftee annotate` with `--compat` and `--compat-<fix>`; contig names resolved in every input (`chr` or not), and the run stops when inputs disagree on a contig's length (the VCF header against the reference, ancestor and GERP files) (2026-12-01)
+- [ ] `--contig-map` for unusual names (RefSeq accessions)
+- [x] Fixes on by default: `anc-allele`, `anc-multiallelic`, `missing-resources` (stops when GERP, PhyloCSF or ancestor is missing), `gc-to-gt-allele`, `nagnag-strand`, `phylocsf-flag`, `phylocsf-exon-match`, `complete-cds`. `options` changes nothing in loftee (its options are typed, there is no plugin string to parse); it is kept as a name for now
+- [x] `loftee compare` (entry by entry, per-token change counts) and `strip` (2026-12-01)
+- [ ] `loftee explain`
+- [x] **Mode A** (VEP's own output, plugin fields stripped, re-annotated) with `--compat`: **every CSQ entry identical** on the panel in both oracle settings (491,605 entries, `corrected` and `deployed`, the latter run without the ancestor), the ANC targets (5,368), the small-intron deletions (7,223), T2 and T4 (40,243,715). Default mode on T2+T4: the same per-fix changes as the replay. 1.37 M records in 34 s on one thread (2026-12-01)
+- [x] Contig names: the panel with `21` instead of `chr21` gives byte-identical records; determinism: two runs byte-identical (2026-12-01)
+- [x] Mode A test in git: every 50th panel record, the ANC targets and the small-intron deletions as VEP wrote them (`oracle/golden/modeA_*.vep.vcf.gz`, 520 kB), `crates/loftee-cli/tests/mode_a.rs` (2026-12-01)
+- [ ] **Gate** still open: T3 (production BCFs stripped and re-annotated, `chr` and non-`chr` copies), threads (1 vs N, phase 4)
 - [ ] Decide the GERP default (base-level sums or the zoom approximation) from the measured END_TRUNC changes
 
 ## Phase 3: fastVEP end to end (Mode B)

@@ -6,6 +6,14 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish.workspace = true
+description = "Transcript models (fastVEP GFF3 reader), VCF and CSQ reading and writing"
+
+[dependencies]
+loftee-core = { workspace = true }
+fastvep-cache = { workspace = true }
+fastvep-genome = { workspace = true }
+fastvep-core = { workspace = true }
+flate2 = { workspace = true }
 
 [lints]
 workspace = true

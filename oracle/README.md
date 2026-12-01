@@ -16,6 +16,7 @@ The reference loftee is compared with: the real VEP + LOFTEE plugin, as producti
 | `extract_golden.py` | compact golden files from a run: LoF rows, LOFTEE inputs, transcript geometry |
 | `t1_seeds.py` | T1 seeds: real rows per rule branch, strand and variant class, and the branches not reached |
 | `golden/` | the golden files (in git): `panel_chr21_22`, `anc_targets`, `smoke_complete_cds` (check_complete_cds on), `small_intron_dels`, `t1_seeds.tsv`; T2 and T4 are too big for git: they are assets of the `golden-v1` GitHub release, listed with checksums in `golden/release.sha256` |
+| `golden/modeA_*.vep.vcf.gz` | VEP+LOFTEE output kept for the Mode A test: every 50th record of the chr21/22 panel, the ANC targets, the small-intron deletions (`crates/loftee-cli/tests/mode_a.rs`) |
 | `fetch_golden.sh` | downloads release golden files into `data/golden/` and checks them, e.g. `oracle/fetch_golden.sh 't2_*'` (needs `gh` with access to the repository) |
 
 ```bash

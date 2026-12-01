@@ -12,3 +12,4 @@
 *.bcf
 .DS_Store
 !/resources/SHA256SUMS
+!/oracle/golden/*.vcf.gz

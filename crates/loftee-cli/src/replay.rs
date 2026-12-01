@@ -21,6 +21,7 @@ use loftee_core::rules::reverse_complement;
 use loftee_core::{
     annotate, FixSet, Params, RecordState, Resources, Transcript, TvAllele, VariationFeature,
 };
+use loftee_io::vcf::vcf_to_vf;
 use loftee_resources::{FileResources, ResourcePaths};
 
 /// Options of one replay.
@@ -39,9 +40,11 @@ pub struct ReplayOptions {
     pub gerp_end_trunc_cutoff: f64,
 }
 
-type Table = (HashMap<String, usize>, Vec<Vec<String>>);
+/// A gzipped TSV: column index by name, then the rows.
+pub type Table = (HashMap<String, usize>, Vec<Vec<String>>);
 
-fn read_table(path: &str) -> Result<Table, String> {
+/// Reads a gzipped TSV with a header line.
+pub fn read_table(path: &str) -> Result<Table, String> {
     let file = std::fs::File::open(path).map_err(|e| format!("{path}: {e}"))?;
     let reader = BufReader::new(MultiGzDecoder::new(file));
     let mut lines = reader.lines();
@@ -60,41 +63,6 @@ fn read_table(path: &str) -> Result<Table, String> {
         rows.push(line.split('\t').map(str::to_string).collect());
     }
     Ok((cols, rows))
-}
-
-/// VEP's trimming of a VCF record into a variation feature: a base shared
-/// by all alleles at the start is dropped (indels), an empty allele is `-`.
-pub fn vcf_to_vf(chrom: &str, pos: i64, reference: &str, alts: &[&str]) -> VariationFeature {
-    let mut alleles: Vec<String> = std::iter::once(reference)
-        .chain(alts.iter().copied())
-        .map(str::to_string)
-        .collect();
-    let mut start = pos;
-    let first = alleles[0].as_bytes().first().copied();
-    let shared = alleles
-        .iter()
-        .all(|a| a.as_bytes().first().copied() == first);
-    let any_long = alleles.iter().any(|a| a.len() > 1);
-    if shared && any_long {
-        for a in &mut alleles {
-            a.remove(0);
-            if a.is_empty() {
-                a.push('-');
-            }
-        }
-        start += 1;
-    }
-    let ref_len = if alleles[0] == "-" {
-        0
-    } else {
-        alleles[0].len() as i64
-    };
-    VariationFeature {
-        chrom: chrom.to_string(),
-        start,
-        end: start + ref_len - 1,
-        allele_string: alleles.join("/"),
-    }
 }
 
 fn opt_i64(s: &str) -> Option<i64> {
@@ -371,7 +339,7 @@ fn replay_one(
 
 /// What changed between two `&`-joined fields, by entry name (the part
 /// before `:`): `+NAME`, `-NAME`, or `~NAME` when the value changed.
-fn token_changes(want: &str, got: &str) -> Vec<String> {
+pub fn token_changes(want: &str, got: &str) -> Vec<String> {
     let parse = |s: &str| -> Vec<(String, String)> {
         s.split('&')
             .filter(|t| !t.is_empty())
@@ -399,33 +367,4 @@ fn token_changes(want: &str, got: &str) -> Vec<String> {
         out.push("order".to_string());
     }
     out
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn vep_trimming() {
-        let vf = vcf_to_vf("chr21", 30501872, "T", &["TA"]);
-        assert_eq!(
-            (vf.start, vf.end, vf.allele_string.as_str()),
-            (30501873, 30501872, "-/A")
-        );
-        let vf = vcf_to_vf("chr21", 30501872, "TC", &["T"]);
-        assert_eq!(
-            (vf.start, vf.end, vf.allele_string.as_str()),
-            (30501873, 30501873, "C/-")
-        );
-        let vf = vcf_to_vf("chr21", 100, "A", &["G"]);
-        assert_eq!(
-            (vf.start, vf.end, vf.allele_string.as_str()),
-            (100, 100, "A/G")
-        );
-        let vf = vcf_to_vf("chr21", 100, "AC", &["GT"]);
-        assert_eq!(
-            (vf.start, vf.end, vf.allele_string.as_str()),
-            (100, 101, "AC/GT")
-        );
-    }
 }

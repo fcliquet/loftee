@@ -131,6 +131,35 @@ impl FileResources {
         })
     }
 
+    /// Contig lengths of each file that has them (reference, ancestor, GERP).
+    pub fn contig_lengths(&self) -> Vec<loftee_core::contig::Lengths> {
+        let mut out = Vec::new();
+        let fasta = |label: &str, fa: &Fasta| -> loftee_core::contig::Lengths {
+            (
+                label.to_string(),
+                fa.names()
+                    .iter()
+                    .filter_map(|n| fa.entry(n).map(|e| (n.clone(), e.length)))
+                    .collect(),
+            )
+        };
+        if let Some((fa, _)) = &self.reference {
+            out.push(fasta("reference FASTA", fa));
+        }
+        if let Some((fa, _)) = &self.ancestor {
+            out.push(fasta("ancestor FASTA", fa));
+        }
+        if let Some((bw, _)) = &self.gerp {
+            out.push((
+                "GERP bigWig".to_string(),
+                bw.chrom_names()
+                    .filter_map(|n| bw.chrom(n).map(|c| (n.to_string(), c.size as u64)))
+                    .collect(),
+            ));
+        }
+        out
+    }
+
     /// The PhyloCSF table, if one was given.
     pub fn phylocsf_table(&self) -> Option<&PhyloCsf> {
         self.phylocsf.as_ref()

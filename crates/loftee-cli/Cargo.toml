@@ -15,7 +15,9 @@ path = "src/main.rs"
 [dependencies]
 loftee-core = { workspace = true }
 loftee-resources = { workspace = true }
+loftee-io = { workspace = true }
 flate2 = { workspace = true }
+noodles-bgzf = "0.46"
 
 [lints]
 workspace = true
