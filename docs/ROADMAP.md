@@ -52,15 +52,20 @@ Roadmap for loftee, written 2026-11-30 before any code. Each phase ends at a gat
   - `phylocsf-flag`: 3,262,343 rows move `PHYLOCSF_TOO_SHORT` from info to flags;
   - `nagnag-strand`, `gc-to-gt-allele`, `anc-multiallelic`: no change on these biallelic panels; T1 covers them
 - [x] `loftee annotate` with `--compat` and `--compat-<fix>`; contig names resolved in every input (`chr` or not), and the run stops when inputs disagree on a contig's length (the VCF header against the reference, ancestor and GERP files) (2026-12-01)
-- [ ] `--contig-map` for unusual names (RefSeq accessions)
+- [x] `--contig-map FILE` (two columns, as VEP's `chr_synonyms.txt`): the panel renamed to RefSeq accessions gives byte-identical records (2026-12-01)
 - [x] Fixes on by default: `anc-allele`, `anc-multiallelic`, `missing-resources` (stops when GERP, PhyloCSF or ancestor is missing), `gc-to-gt-allele`, `nagnag-strand`, `phylocsf-flag`, `phylocsf-exon-match`, `complete-cds`. `options` changes nothing in loftee (its options are typed, there is no plugin string to parse); it is kept as a name for now
 - [x] `loftee compare` (entry by entry, per-token change counts) and `strip` (2026-12-01)
-- [ ] `loftee explain`
+- [x] `loftee explain CHROM:POS:REF:ALT [--transcript ID]`: every intermediate value per transcript (geometry, GERP interval by interval, last-exon length, PhyloCSF lookup path, intron motifs, NAGNAG context, ancestral base), from a trace kept by the rules themselves (2026-12-01)
 - [x] **Mode A** (VEP's own output, plugin fields stripped, re-annotated) with `--compat`: **every CSQ entry identical** on the panel in both oracle settings (491,605 entries, `corrected` and `deployed`, the latter run without the ancestor), the ANC targets (5,368), the small-intron deletions (7,223), T2 and T4 (40,243,715). Default mode on T2+T4: the same per-fix changes as the replay. 1.37 M records in 34 s on one thread (2026-12-01)
 - [x] Contig names: the panel with `21` instead of `chr21` gives byte-identical records; determinism: two runs byte-identical (2026-12-01)
 - [x] Mode A test in git: every 50th panel record, the ANC targets and the small-intron deletions as VEP wrote them (`oracle/golden/modeA_*.vep.vcf.gz`, 520 kB), `crates/loftee-cli/tests/mode_a.rs` (2026-12-01)
-- [ ] **Gate** still open: T3 (production BCFs stripped and re-annotated, `chr` and non-`chr` copies), threads (1 vs N, phase 4)
-- [ ] Decide the GERP default (base-level sums or the zoom approximation) from the measured END_TRUNC changes
+- [x] **T3 production** (36 families, `*.rare.VEP_GRCh38_112_standard.vcf.gz`, copied to git-ignored `data/t3/`): with `--compat` and no ancestor file (production as deployed), **all 25,748,840 CSQ entries identical**. Found on the way: VEP `--hgvs` (production runs it) moves PERCENTILE of 662 indel rows to the 3′-shifted position; reproduced in compat (`shift.rs`), fixed by the new `percentile-unshifted`. Confirmed on the oracle: the panel rerun with `--hgvs` moves 33,528 of 491,605 PERCENTILE values, and loftee `--compat` gives all 491,605 entries identical; every 50th record of it is in the Mode A test (2026-12-01)
+- [x] Defaults against production (T3), before `gerp-exact` was on: no HC/LC change in 4,102 LoF rows (3,431 HC, 671 LC); 1,113 entries change in info/flags only: PhyloCSF (`phylocsf-exon-match`, `phylocsf-flag`) and PERCENTILE (`percentile-unshifted`). No ANC_ALLELE among the 771 LoF SNVs (2026-12-01)
+- [ ] **Gate** still open: threads (1 vs N, phase 4)
+- [x] GERP default: exact base-level sums with the −58 cutoff kept (fix `gerp-exact`, on by default; `--compat-gerp-exact` gives the plugin's approximation). Decided 2026-12-01 from:
+  - T2+T4 (13 M LoF rows): 73,501 rows lose END_TRUNC (LC→HC, 11% of END_TRUNC), 1,671 gain it;
+  - T3 (4,102 LoF rows): 14 of 480 END_TRUNC lost, 1 gained;
+  - re-deriving the cutoff to reproduce the plugin's calls gives back about −58 (best agreement −55.3 on T2+T4, −58.6 on T3): the approximation's error is noise, not an offset (DESIGN.md)
 
 ## Phase 3: fastVEP end to end (Mode B)
 

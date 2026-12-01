@@ -206,12 +206,32 @@ pub struct Annotator<'a> {
     pub mode_line: String,
     /// Contig lengths of the resource files, checked against the VCF's.
     pub contig_lengths: Vec<loftee_core::contig::Lengths>,
+    /// Whether the input's VEP ran with `--hgvs`; `None`: read it from the
+    /// `##VEP-command-line` header.
+    pub vep_hgvs: Option<bool>,
+}
+
+/// Whether a `##VEP-command-line` ran HGVSp with 3' shifting.
+pub fn command_line_has_hgvs(line: &str) -> bool {
+    let words: Vec<&str> = line
+        .split_whitespace()
+        .map(|w| w.trim_matches('\''))
+        .collect();
+    let hgvs = words.iter().any(|w| *w == "--hgvs" || *w == "--hgvsp");
+    let no_shift = words
+        .windows(2)
+        .any(|w| w[0] == "--shift_hgvs" && w[1] == "0");
+    hgvs && !no_shift
 }
 
 impl Annotator<'_> {
     /// Reads a VEP-annotated VCF and writes it with the LoF fields appended
     /// to every CSQ entry.
     pub fn run(&self, input: impl BufRead, mut out: impl Write) -> Result<Stats, String> {
+        let mut params = self.params.clone();
+        if let Some(h) = self.vep_hgvs {
+            params.vep_hgvs = h;
+        }
         let mut layout: Option<CsqLayout> = None;
         let mut stats = Stats::default();
         let mut vcf_lengths = std::collections::HashMap::new();
@@ -236,6 +256,9 @@ impl Annotator<'_> {
                     }
                     layout = Some(l);
                 } else {
+                    if self.vep_hgvs.is_none() && rest.starts_with("VEP-command-line=") {
+                        params.vep_hgvs = command_line_has_hgvs(rest);
+                    }
                     if let Some(c) = rest.strip_prefix("contig=<") {
                         let field = |k: &str| {
                             c.trim_end_matches('>')
@@ -263,13 +286,19 @@ impl Annotator<'_> {
             }
             let layout = layout.as_ref().ok_or("no CSQ header line")?;
             stats.records += 1;
-            let annotated = self.record(&line, layout, &mut stats)?;
+            let annotated = self.record(&line, layout, &params, &mut stats)?;
             writeln!(out, "{annotated}").map_err(io)?;
         }
         Ok(stats)
     }
 
-    fn record(&self, line: &str, layout: &CsqLayout, stats: &mut Stats) -> Result<String, String> {
+    fn record(
+        &self,
+        line: &str,
+        layout: &CsqLayout,
+        params: &Params,
+        stats: &mut Stats,
+    ) -> Result<String, String> {
         let cols: Vec<&str> = line.splitn(9, '\t').collect();
         if cols.len() < 8 {
             return Err(format!("short VCF line: {line}"));
@@ -290,7 +319,7 @@ impl Annotator<'_> {
             for entry in csq.split(',') {
                 stats.entries += 1;
                 let fields: Vec<&str> = entry.split('|').collect();
-                let lof = self.entry(layout, &fields, &vf, &mut state, stats)?;
+                let lof = self.entry(layout, &fields, &vf, params, &mut state, stats)?;
                 entries_out.push(format!("{entry}|{}", lof.join("|")));
             }
             info_out.push(format!("CSQ={}", entries_out.join(",")));
@@ -308,6 +337,7 @@ impl Annotator<'_> {
         layout: &CsqLayout,
         fields: &[&str],
         vf: &VariationFeature,
+        params: &Params,
         state: &mut RecordState,
         stats: &mut Stats,
     ) -> Result<[String; 4], String> {
@@ -330,13 +360,110 @@ impl Annotator<'_> {
         };
         let tr = &model.transcript;
         let tva = entry_input(layout, fields, vf, tr.strand);
-        let ann = annotate(tr, vf, &tva, self.resources, &self.params, state)
-            .map_err(|e| e.to_string())?;
+        let ann =
+            annotate(tr, vf, &tva, self.resources, params, state).map_err(|e| e.to_string())?;
         let fields = ann.map(|a| a.fields(Separator::VcfCsq)).unwrap_or_default();
         if !fields[0].is_empty() {
             stats.lof += 1;
         }
         Ok(fields)
+    }
+}
+
+impl Annotator<'_> {
+    /// `loftee explain`: every intermediate value for the records matching
+    /// `CHROM:POS:REF:ALT` (contig names resolved), optionally one transcript.
+    pub fn explain(
+        &self,
+        input: impl BufRead,
+        target: &str,
+        transcript: Option<&str>,
+    ) -> Result<String, String> {
+        let parts: Vec<&str> = target.split(':').collect();
+        let [chrom, pos, reference, alt] = parts.as_slice() else {
+            return Err(format!("{target}: expected CHROM:POS:REF:ALT"));
+        };
+        let mut params = self.params.clone();
+        if let Some(h) = self.vep_hgvs {
+            params.vep_hgvs = h;
+        }
+        let mut layout = None;
+        let mut out = String::new();
+        for line in input.lines() {
+            let line = line.map_err(|e| e.to_string())?;
+            if line.starts_with("##INFO=<ID=CSQ,") {
+                layout = Some(CsqLayout::from_header_line(&line)?);
+                continue;
+            }
+            if self.vep_hgvs.is_none() && line.starts_with("##VEP-command-line=") {
+                params.vep_hgvs = command_line_has_hgvs(&line);
+            }
+            if line.starts_with('#') {
+                continue;
+            }
+            let cols: Vec<&str> = line.splitn(9, '\t').collect();
+            if cols.len() < 8
+                || loftee_core::contig::canonical(cols[0]) != loftee_core::contig::canonical(chrom)
+                || cols[1] != *pos
+                || cols[3] != *reference
+                || cols[4] != *alt
+            {
+                continue;
+            }
+            let layout = layout.as_ref().ok_or("no CSQ header line")?;
+            let alts: Vec<&str> = cols[4].split(',').collect();
+            let vf = vcf_to_vf(cols[0], pos.parse().map_err(|_| "bad POS")?, cols[3], &alts);
+            out.push_str(&format!(
+                "{}:{}:{}:{} -> VEP variation feature {}:{}-{} {} (VEP --hgvs: {}; fixes: {})\n",
+                cols[0],
+                cols[1],
+                cols[3],
+                cols[4],
+                vf.chrom,
+                vf.start,
+                vf.end,
+                vf.allele_string,
+                params.vep_hgvs,
+                params.fixes.header_value()
+            ));
+            let mut state = RecordState::traced();
+            let csq = cols[7]
+                .split(';')
+                .find_map(|i| i.strip_prefix("CSQ="))
+                .unwrap_or("");
+            for entry in csq.split(',') {
+                let fields: Vec<&str> = entry.split('|').collect();
+                let feature = fields.get(layout.feature).copied().unwrap_or("");
+                if transcript.is_some_and(|t| !feature.starts_with(t)) {
+                    continue;
+                }
+                let Some(model) = self.models.get(feature) else {
+                    continue;
+                };
+                let tr = &model.transcript;
+                let tva = entry_input(layout, &fields, &vf, tr.strand);
+                state.trace = Some(Vec::new());
+                let ann = annotate(tr, &vf, &tva, self.resources, &params, &mut state)
+                    .map_err(|e| e.to_string())?;
+                out.push_str(&format!("\n{feature} (allele {})\n", tva.allele));
+                for t in state.trace.take().unwrap_or_default() {
+                    out.push_str(&format!("  {t}\n"));
+                }
+                match ann {
+                    None => out.push_str("  not protein-coding: nothing written\n"),
+                    Some(a) => {
+                        let f = a.fields(Separator::VcfCsq);
+                        for (name, v) in LOF_FIELDS.iter().zip(f.iter()) {
+                            out.push_str(&format!("  {name:<11}{v}\n"));
+                        }
+                    }
+                }
+            }
+        }
+        if out.is_empty() {
+            return Err(format!("{target}: no such record in the input"));
+        }
+        Ok(out)
     }
 }
 
@@ -438,6 +565,20 @@ mod tests {
             (vf.start, vf.end, vf.allele_string.as_str()),
             (100, 100, "A/G/AT")
         );
+    }
+
+    #[test]
+    fn hgvs_in_the_vep_command_line() {
+        assert!(command_line_has_hgvs(
+            "VEP-command-line='vep --af --hgvs --numbers'"
+        ));
+        assert!(command_line_has_hgvs("VEP-command-line='vep --hgvsp'"));
+        assert!(!command_line_has_hgvs(
+            "VEP-command-line='vep --hgvsc --numbers'"
+        ));
+        assert!(!command_line_has_hgvs(
+            "VEP-command-line='vep --hgvs --shift_hgvs 0'"
+        ));
     }
 
     #[test]

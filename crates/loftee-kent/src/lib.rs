@@ -231,6 +231,25 @@ impl BigWig {
         })
     }
 
+    /// The exact sum over the 1-based closed interval between `a` and `b`
+    /// (swapped if reversed), base by base from the full-resolution records,
+    /// bases without data counting 0. What `loftee_interval_gerp`
+    /// approximates from 80 bp up.
+    pub fn exact_interval_sum(&self, chrom: &str, a: i64, b: i64) -> Result<f64, Error> {
+        let Some(c) = self.chrom(chrom) else {
+            return Ok(0.0);
+        };
+        let (lo, hi) = (a.min(b).max(1), a.max(b).min(c.size as i64));
+        if lo > hi {
+            return Ok(0.0);
+        }
+        let mut sum = 0.0;
+        for iv in self.intervals(chrom, (lo - 1) as u32, hi as u32)? {
+            sum += iv.val * (iv.end - iv.start) as f64;
+        }
+        Ok(sum)
+    }
+
     /// `bigWigSummaryArrayExtended` with one summary element over the
     /// 0-based half-open `[start, end)`. `None` when kent returns FALSE
     /// (no data, unknown chromosome, empty range).

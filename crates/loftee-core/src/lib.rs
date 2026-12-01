@@ -10,6 +10,7 @@ pub mod model;
 pub mod perl;
 pub mod resources;
 pub mod rules;
+pub mod shift;
 
 pub use annotation::{Confidence, LofAnnotation};
 pub use fixes::{Fix, FixSet};

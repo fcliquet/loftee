@@ -27,6 +27,11 @@ Transcripts:
                          they are read off the sequence, as fastVEP does
   --allow-missing        skip CSQ transcripts absent from the models (default: stop)
 
+Contigs:
+  --contig-map FILE      contig synonyms, two columns (VEP's chr_synonyms.txt), for
+                         names the built-in rule does not know (chr1 = 1, chrM = MT,
+                         UCSC alt/random/Un names are built in)
+
 Resources (each overrides the file of the same role in --resources DIR):
   --resources DIR        directory with the files below under their usual names
   --gerp-bigwig FILE     gerp_conservation_scores.homo_sapiens.GRCh38.bw
@@ -37,7 +42,11 @@ Resources (each overrides the file of the same role in --resources DIR):
 Behaviour:
   --compat               the plugin's exact behaviour: no fix
   --compat-<fix>         turn one fix off (see `loftee fixes`)
+  --fix-<fix>            turn one fix on (after --compat, for instance)
   --check-complete-cds   upstream's check_complete_cds:true (with --compat-complete-cds)
+  --vep-hgvs auto|yes|no whether the input's VEP ran with --hgvs (default: read
+                         from its ##VEP-command-line); the plugin then saw indels
+                         3'-shifted for PERCENTILE (fix percentile-unshifted)
   --gerp-cutoff X        gerp_end_trunc_cutoff (default -58)
   --min-intron-size N    min_intron_size (default 15)
 ";
@@ -77,12 +86,37 @@ pub fn open_output(path: Option<&str>) -> Result<Box<dyn Write>, String> {
 
 /// `loftee annotate`.
 pub fn annotate(args: &[String]) -> Result<(), String> {
+    run_annotator(args, None)
+}
+
+/// `loftee explain CHROM:POS:REF:ALT [--transcript ENST...] <annotate options>`.
+pub fn explain(args: &[String]) -> Result<(), String> {
+    let mut rest = Vec::new();
+    let (mut target, mut transcript) = (None, None);
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--transcript" => transcript = it.next().cloned(),
+            x if target.is_none() && !x.starts_with('-') && x.matches(':').count() == 3 => {
+                target = Some(x.to_string())
+            }
+            _ => rest.push(a.clone()),
+        }
+    }
+    let target = target.ok_or(
+        "usage: loftee explain CHROM:POS:REF:ALT [--transcript ID] --gff3 ... -i IN.vcf (annotate's options)",
+    )?;
+    run_annotator(&rest, Some((target, transcript)))
+}
+
+fn run_annotator(args: &[String], explain: Option<(String, Option<String>)>) -> Result<(), String> {
     let mut paths = ResourcePaths::default();
     let mut dir: Option<String> = None;
     let (mut gff3, mut gtf, mut input, mut output) = (None, None, None, None);
     let mut fixes = FixSet::defaults();
     let mut params = Params::default();
     let mut allow_missing = false;
+    let mut vep_hgvs: Option<bool> = None;
     let mut it = args.iter();
     let value = |it: &mut std::slice::Iter<String>, opt: &str| {
         it.next().cloned().ok_or(format!("{opt} needs a value"))
@@ -103,6 +137,19 @@ pub fn annotate(args: &[String]) -> Result<(), String> {
             "--human-ancestor" => paths.human_ancestor = Some(value(&mut it, arg)?.into()),
             "--fasta" => paths.reference = Some(value(&mut it, arg)?.into()),
             "--allow-missing" => allow_missing = true,
+            "--contig-map" => {
+                let path = value(&mut it, arg)?;
+                let text = std::fs::read_to_string(&path).map_err(|e| format!("{path}: {e}"))?;
+                loftee_core::contig::load_synonyms(&text)?;
+            }
+            "--vep-hgvs" => {
+                vep_hgvs = match value(&mut it, arg)?.as_str() {
+                    "auto" => None,
+                    "yes" => Some(true),
+                    "no" => Some(false),
+                    v => return Err(format!("--vep-hgvs: auto, yes or no, not {v}")),
+                }
+            }
             "--compat" => fixes = FixSet::compat(),
             "--check-complete-cds" => params.check_complete_cds = true,
             "--gerp-cutoff" => {
@@ -115,10 +162,15 @@ pub fn annotate(args: &[String]) -> Result<(), String> {
                     .parse()
                     .map_err(|_| "--min-intron-size: not an integer")?
             }
-            other => match other.strip_prefix("--compat-") {
-                Some(name) => fixes.disable(name.parse::<Fix>().map_err(|e| e.to_string())?),
-                None => return Err(format!("unknown option {other}\n\n{ANNOTATE_USAGE}")),
-            },
+            other => {
+                if let Some(name) = other.strip_prefix("--compat-") {
+                    fixes.disable(name.parse::<Fix>().map_err(|e| e.to_string())?)
+                } else if let Some(name) = other.strip_prefix("--fix-") {
+                    fixes.enable(name.parse::<Fix>().map_err(|e| e.to_string())?)
+                } else {
+                    return Err(format!("unknown option {other}\n\n{ANNOTATE_USAGE}"));
+                }
+            }
         }
     }
     // `--compat` then `--compat-x` is still compat; a later `--compat` wins.
@@ -189,7 +241,17 @@ pub fn annotate(args: &[String]) -> Result<(), String> {
         allow_missing,
         mode_line,
         contig_lengths: res.contig_lengths(),
+        vep_hgvs,
     };
+    if let Some((target, transcript)) = explain {
+        let text = annotator.explain(
+            open_input(input.as_deref())?,
+            &target,
+            transcript.as_deref(),
+        )?;
+        print!("{text}");
+        return Ok(());
+    }
     let mut out = open_output(output.as_deref())?;
     let stats = annotator.run(open_input(input.as_deref())?, &mut out)?;
     out.flush().map_err(|e| e.to_string())?;

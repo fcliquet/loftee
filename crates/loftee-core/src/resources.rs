@@ -41,6 +41,9 @@ pub trait Resources {
     /// `get_interval_gerp(chrom, a, b)`: 0 when there is no data.
     fn interval_gerp(&self, chrom: &str, a: i64, b: i64) -> Result<f64, ResourceError>;
 
+    /// The exact base-level GERP sum (`gerp-exact`), 0 without data.
+    fn interval_gerp_exact(&self, chrom: &str, a: i64, b: i64) -> Result<f64, ResourceError>;
+
     /// The PhyloCSF row of (unversioned transcript, exon number as text).
     fn phylocsf(
         &self,

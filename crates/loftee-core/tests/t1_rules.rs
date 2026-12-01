@@ -55,6 +55,9 @@ impl Resources for Fake {
     fn interval_gerp(&self, _chrom: &str, a: i64, b: i64) -> Result<f64, ResourceError> {
         Ok(((b - a).abs() + 1) as f64 * self.per_base)
     }
+    fn interval_gerp_exact(&self, chrom: &str, a: i64, b: i64) -> Result<f64, ResourceError> {
+        self.interval_gerp(chrom, a, b)
+    }
     fn phylocsf(&self, tx: &str, exon: &str) -> Result<Option<PhyloCsfScores>, ResourceError> {
         Ok(self
             .phylocsf
@@ -485,4 +488,44 @@ fn exon_number_across_two_exons() {
     };
     let out = run(&tr, &del, &t, &res, compat());
     assert!(out[3].ends_with("PHYLOCSF_TOO_SHORT"), "{}", out[3]);
+}
+
+#[test]
+fn vep_hgvs_shift_moves_percentile_only() {
+    // TP exon 2 (61-90) is all C up to the intron's GT at 91: deleting the C
+    // at 70 shifts 20 bases 3' (VEP --hgvs). Unshifted CDS 30 of 80.
+    let vf = VariationFeature {
+        chrom: "1".into(),
+        start: 70,
+        end: 70,
+        allele_string: "C/-".into(),
+    };
+    let t = tva("frameshift_variant", "-", Some("2/3"), None, Some(30));
+    let res = Fake::new();
+    let run_hgvs = |fixes: FixSet| {
+        let params = Params {
+            vep_hgvs: true,
+            fixes,
+            ..Params::default()
+        };
+        run_with(&tp(), &vf, &t, &res, params, &mut RecordState::default())
+    };
+    let shifted = run_hgvs(compat());
+    assert!(
+        shifted[3].starts_with("PERCENTILE:0.625,"),
+        "{}",
+        shifted[3]
+    );
+    let unshifted = run_hgvs(only(Fix::PercentileUnshifted));
+    assert!(
+        unshifted[3].starts_with("PERCENTILE:0.375,"),
+        "{}",
+        unshifted[3]
+    );
+    // GERP and the distances use the unshifted position either way
+    let tail = |s: &str| s.split_once(',').unwrap().1.to_string();
+    assert_eq!(tail(&shifted[3]), tail(&unshifted[3]));
+    // without --hgvs there is no shift
+    let plain = run(&tp(), &vf, &t, &res, compat());
+    assert_eq!(plain, unshifted);
 }

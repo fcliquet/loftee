@@ -4,7 +4,7 @@ A standalone, fast reimplementation of the [LOFTEE](https://github.com/konradjk/
 
 It reads an annotated VCF/BCF and appends `LoF`, `LoF_filter`, `LoF_flags` and `LoF_info` to each CSQ entry, as VEP writes them, so tools that read the plugin's output (`bcftools +split-vep`, pywombat) need no change.
 
-**Status**: phase 2 nearly done. `loftee annotate` reproduces the plugin on VEP's own output (Mode A): with `--compat`, every one of 40 million CSQ entries of the oracle panels is identical. Left: `explain`, the production check (T3), the GERP default. See [docs/ROADMAP.md](docs/ROADMAP.md).
+**Status**: phase 2 done (2026-12-01). `loftee annotate` reproduces the plugin with `--compat`: every one of 40 M CSQ entries of the oracle panels, and of 25.7 M in 36 production families. The defaults fix upstream bugs, and compute GERP_DIST exactly. Next: fastVEP end to end (phase 3). See [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Behaviour
 
@@ -27,6 +27,8 @@ bcftools view in.bcf | loftee annotate ... | bcftools view -Ob -o out.bcf
 # the plugin's exact output, or with one fix off
 loftee annotate --compat ...
 loftee annotate --compat-phylocsf-exon-match ...
+# one variant, every intermediate value
+loftee explain chr21:30501872:TC:T --gff3 ... --resources resources/ -i in.vep.vcf.gz
 # remove LoF fields, compare two annotated files
 loftee strip -i vep_loftee.vcf.gz -o stripped.vcf
 loftee compare a.vcf.gz b.vcf.gz

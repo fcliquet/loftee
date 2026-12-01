@@ -6,12 +6,14 @@
 #             corrected - samtools on PATH (ANC_ALLELE can work)
 #   CACHE_DIR directory holding homo_sapiens/112_GRCh38
 # Outputs in OUTDIR: <input>.<setting>.vcf and <input>.<setting>.probe.tsv
+# VEP_EXTRA adds VEP options and TAG a suffix to the output names, e.g.
+#   VEP_EXTRA=--hgvs TAG=hgvs run_oracle.sh corrected ...   (production runs --hgvs)
 # Resources come from ../../resources (see resources/README.md).
 set -euo pipefail
 setting=$1; input=$(cd "$(dirname "$2")" && pwd)/$(basename "$2"); outdir=$3; cache=$(cd "$4" && pwd)
 mkdir -p "$outdir"; outdir=$(cd "$outdir" && pwd)
 res=$(cd "$(dirname "$0")/../../resources" && pwd)
-base=$(basename "$input" .vcf)
+base=$(basename "$input" .vcf)${TAG:+.$TAG}
 path=/plugins/GeneSplicer:/opt/vep/src/ensembl-vep:/opt/vep/src/var_c_code:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 case $setting in
   deployed) ;;
@@ -30,4 +32,4 @@ docker run --rm --platform linux/amd64 -e PATH="$path" \
     --distance 5000 --show_ref_allele --transcript_version --uploaded_allele \
     --dir_plugins /opt/loftee \
     --plugin LoF,loftee_path:/opt/loftee,human_ancestor_fa:/data/human_ancestor.fa.gz,conservation_file:/data/loftee.sql,gerp_bigwig:/data/gerp_conservation_scores.homo_sapiens.GRCh38.bw \
-    --plugin "LoFProbe,/out/$base.$setting.probe.tsv"
+    --plugin "LoFProbe,/out/$base.$setting.probe.tsv" ${VEP_EXTRA:-}

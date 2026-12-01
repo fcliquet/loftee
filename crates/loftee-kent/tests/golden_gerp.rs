@@ -35,6 +35,11 @@ fn every_oracle_interval_matches() {
         if got != want {
             wrong.push(format!("{chrom}:{a}-{b} want {want} got {got}"));
         }
+        // the exact base-level sum (`gerp-exact`) against the probe's own
+        let exact = fmt_g15(bw.exact_interval_sum(chrom, a, b).expect("query"));
+        if exact != f[10] {
+            wrong.push(format!("{chrom}:{a}-{b} exact want {} got {exact}", f[10]));
+        }
     }
     assert_eq!(tested, 1230, "golden rows");
     assert!(

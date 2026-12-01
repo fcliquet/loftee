@@ -14,6 +14,45 @@
 ///   give `KI270706.1`, `KI270742.1`, `KI270762.1` (Ensembl names them so).
 /// - Anything else is returned unchanged.
 pub fn canonical(name: &str) -> String {
+    if let Some(target) = SYNONYMS.get().and_then(|m| m.get(name)) {
+        return target.clone();
+    }
+    rule(name)
+}
+
+/// Synonyms from `--contig-map`, set once at start-up.
+static SYNONYMS: std::sync::OnceLock<std::collections::HashMap<String, String>> =
+    std::sync::OnceLock::new();
+
+/// Reads a synonym file (two columns, tab or space separated, as VEP's
+/// `chr_synonyms.txt`) and makes [`canonical`] use it: both names of a line
+/// resolve to the shorter of their two canonical forms (`NC_000001.11` and
+/// `1` both give `1`). Call once, before any lookup.
+pub fn load_synonyms(text: &str) -> Result<usize, String> {
+    let mut map = std::collections::HashMap::new();
+    for (n, line) in text.lines().enumerate() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let mut f = line.split_whitespace();
+        let (Some(a), Some(b)) = (f.next(), f.next()) else {
+            return Err(format!("contig map line {}: two names expected", n + 1));
+        };
+        let (ca, cb) = (rule(a), rule(b));
+        let target = if cb.len() < ca.len() { cb } else { ca };
+        map.insert(a.to_string(), target.clone());
+        map.insert(b.to_string(), target);
+    }
+    let count = map.len();
+    SYNONYMS
+        .set(map)
+        .map_err(|_| "contig synonyms were already loaded".to_string())?;
+    Ok(count)
+}
+
+/// The naming rule alone, without synonyms.
+fn rule(name: &str) -> String {
     let base = name.strip_prefix("chr").unwrap_or(name);
     if base == "M" {
         return "MT".to_string();

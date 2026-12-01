@@ -1,5 +1,6 @@
 //! Mode A on the VEP outputs kept in git (`oracle/golden/modeA_*.vep.vcf.gz`:
-//! every 50th record of the chr21/22 panel, the ANC_ALLELE targets, the
+//! every 50th record of the chr21/22 panel, the same run with VEP `--hgvs`
+//! (indels 3'-shifted for PERCENTILE), the ANC_ALLELE targets, the
 //! small-intron deletions): strip the plugin's fields, run `loftee annotate
 //! --compat` with the Ensembl 112 GFF3 and GTF, and every CSQ entry must come
 //! back identical. Needs `resources/` (or `LOFTEE_RESOURCES`); skipped

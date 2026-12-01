@@ -28,6 +28,9 @@ pub struct Params {
     pub check_complete_cds: bool,
     /// `apply_all`: filters on non-LoF variants too.
     pub apply_all: bool,
+    /// Whether the input's VEP ran with `--hgvs`: the plugin then read the
+    /// 3'-shifted `cds_end` of indels (see `shift.rs`).
+    pub vep_hgvs: bool,
     /// The fixes in force.
     pub fixes: FixSet,
 }
@@ -42,6 +45,7 @@ impl Default for Params {
             filter_position: 0.05,
             check_complete_cds: false,
             apply_all: false,
+            vep_hgvs: false,
             fixes: FixSet::defaults(),
         }
     }
@@ -50,9 +54,30 @@ impl Default for Params {
 /// State shared by the transcripts of one variation feature (one record):
 /// upstream caches the NAGNAG context on the variation feature
 /// (`LoF.pm:489-493`).
+///
+/// With `trace` set (`loftee explain`), the rules also note every
+/// intermediate value there.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RecordState {
     nagnag_context: Option<String>,
+    /// Intermediate values, when asked for.
+    pub trace: Option<Vec<String>>,
+}
+
+impl RecordState {
+    /// A state that records the intermediate values.
+    pub fn traced() -> Self {
+        RecordState {
+            trace: Some(Vec::new()),
+            ..Default::default()
+        }
+    }
+
+    fn note(&mut self, line: impl FnOnce() -> String) {
+        if let Some(t) = &mut self.trace {
+            t.push(line());
+        }
+    }
 }
 
 /// Runs the rules on one transcript × allele (`LoF.pm` `run`, 144-330).
@@ -82,6 +107,23 @@ pub fn annotate(
     let other_lof = tva.has("stop_gained") || tva.has("frameshift_variant");
     let vep_splice_lof = tva.has("splice_acceptor_variant") || tva.has("splice_donor_variant");
     let lof_position: i64 = -1;
+    state.note(|| {
+        format!(
+            "transcript {} {} strand {}, coding region {:?}-{:?}, cDNA coding {:?}-{:?}, {} exons, cds_start_NF {:?}, cds_end_NF {:?}",
+            tr.stable_id, tr.chrom, tr.strand, tr.coding_region_start, tr.coding_region_end,
+            tr.cdna_coding_start, tr.cdna_coding_end, tr.exons.len(), tr.cds_start_nf, tr.cds_end_nf
+        )
+    });
+    state.note(|| {
+        format!(
+            "variation feature {}:{}-{} {}, allele {} ({} on the transcript strand), consequences {}, EXON {:?}, INTRON {:?}, cds_end {:?}",
+            vf.chrom, vf.start, vf.end, vf.allele_string, tva.allele, tva.feature_seq,
+            tva.consequences.join("&"), tva.exon_number, tva.intron_number, tva.cds_end
+        )
+    });
+    state.note(|| {
+        format!("stop/frameshift {other_lof}, VEP splice {vep_splice_lof}, 5' UTR {five_utr}, 3' UTR {three_utr}")
+    });
 
     // 222-234 (splice predictions, 172-220, are off on grch38)
     let confidence = if vep_splice_lof || other_lof {
@@ -93,9 +135,33 @@ pub fn annotate(
     };
 
     // 236-259
-    let cds_end = tva.cds_end.filter(|&c| c != 0);
+    let cds_end = if params.vep_hgvs && !fixes.is_enabled(Fix::PercentileUnshifted) {
+        crate::shift::shifted_cds_end(tr, vf, tva, res)?
+    } else {
+        tva.cds_end
+    };
+    if params.vep_hgvs {
+        state.note(|| {
+            format!(
+                "VEP ran with --hgvs: the plugin read cds_end {cds_end:?} (3' shift of {} bases){}",
+                crate::shift::shift_length(vf, tr.strand, res).unwrap_or(0),
+                if fixes.is_enabled(Fix::PercentileUnshifted) {
+                    "; percentile-unshifted keeps the CSQ's"
+                } else {
+                    ""
+                }
+            )
+        });
+    }
+    let cds_end = cds_end.filter(|&c| c != 0);
     if let (true, Some(cds_end)) = (other_lof, cds_end) {
         let percentile = cds_end as f64 / cds_length(tr, params.fast_length_calculation) as f64;
+        state.note(|| {
+            format!(
+                "PERCENTILE = cds_end {cds_end} / CDS length {}",
+                cds_length(tr, params.fast_length_calculation)
+            )
+        });
         info.push(format!("PERCENTILE:{}", fmt_g15(percentile)));
         if !params.use_gerp_end_trunc {
             if percentile >= 1.0 - params.filter_position {
@@ -107,12 +173,21 @@ pub fn annotate(
             } else {
                 lof_position
             };
-            let (gerp_dist, dist) = gerp_weighted_dist(tr, pos, res)?;
+            let exact = fixes.is_enabled(Fix::GerpExact);
+            let (gerp_dist, dist) =
+                gerp_weighted_dist_traced(tr, pos, res, exact, &mut state.trace)?;
             info.push(format!("GERP_DIST:{}", fmt_g15(gerp_dist)));
             info.push(format!("BP_DIST:{dist}"));
             if let Some(exon_number) = truthy(&tva.exon_number) {
                 let last_exon_length = last_exon_coding_length(tr, exon_number);
                 let d = dist - last_exon_length;
+                state.note(|| {
+                    format!(
+                        "last exon coding length {last_exon_length}; DIST_FROM_LAST_EXON = {dist} - {last_exon_length}; END_TRUNC if <= 50 and GERP {} <= {}",
+                        fmt_g15(gerp_dist),
+                        params.gerp_end_trunc_cutoff
+                    )
+                });
                 info.push(format!("DIST_FROM_LAST_EXON:{d}"));
                 info.push(format!(
                     "50_BP_RULE:{}",
@@ -145,6 +220,18 @@ pub fn annotate(
             } else {
                 res.phylocsf(&tr.stable_id, exon)?
             };
+            state.note(|| {
+                format!(
+                    "PhyloCSF: {} exon {exon:?}{} -> {:?}",
+                    tr.stable_id,
+                    if fixes.is_enabled(Fix::PhylocsfExonMatch) {
+                        format!(", coding part and frame {:?}", exon_coding_part(tr, exon))
+                    } else {
+                        String::new()
+                    },
+                    scores.map(|s| (s.corresponding_orf_score, s.max_score, s.span))
+                )
+            });
             match scores {
                 None => {
                     if fixes.is_enabled(Fix::PhylocsfFlag) {
@@ -176,12 +263,14 @@ pub fn annotate(
         let idx = number_parts(intron_number).0 - 1;
         let intron = intron_at(tr, idx);
         let intron_size = intron.map(|(s, e)| e - s + 1).unwrap_or(0);
+        state.note(|| format!("intron {intron_number}: {intron:?}, {intron_size} bp"));
         info.push(format!("INTRON_SIZE:{intron_size}"));
         if intron_size < params.min_intron_size {
             filters.push("SMALL_INTRON".into());
         }
         if vep_splice_lof {
             let (first2, last2) = intron_motif(tr, intron, res)?;
+            state.note(|| format!("intron starts {first2}, ends {last2} (transcript strand)"));
             if tva.has("splice_donor_variant") && gc_to_gt(&first2, tva, fixes) {
                 filters.push("GC_TO_GT_DONOR".into());
             }
@@ -201,6 +290,19 @@ pub fn annotate(
     }
 
     // 312-314
+    if res.has_ancestor() {
+        state.note(|| {
+            format!(
+                "ancestral base(s) at {}:{}-{}: {:?}, allele {}",
+                vf.chrom,
+                vf.start,
+                vf.end,
+                res.ancestral(&vf.chrom, vf.start, vf.end)
+                    .unwrap_or_default(),
+                tva.allele
+            )
+        });
+    }
     if res.has_ancestor() && ancestral_allele(vf, tva, res, fixes)? {
         filters.push("ANC_ALLELE".into());
     }
@@ -252,6 +354,16 @@ pub fn gerp_weighted_dist(
     pos: i64,
     res: &dyn Resources,
 ) -> Result<(f64, i64), ResourceError> {
+    gerp_weighted_dist_traced(tr, pos, res, false, &mut None)
+}
+
+fn gerp_weighted_dist_traced(
+    tr: &Transcript,
+    pos: i64,
+    res: &dyn Resources,
+    exact: bool,
+    trace: &mut Option<Vec<String>>,
+) -> Result<(f64, i64), ResourceError> {
     let plus = tr.strand == 1;
     let (stop, _start_codon) = if plus {
         (tr.coding_region_end, tr.coding_region_start)
@@ -291,8 +403,22 @@ pub fn gerp_weighted_dist(
         } else {
             (ex_start, ex_end)
         };
-        weighted += res.interval_gerp(&tr.chrom, a, b)?;
+        let g = if exact {
+            res.interval_gerp_exact(&tr.chrom, a, b)?
+        } else {
+            res.interval_gerp(&tr.chrom, a, b)?
+        };
+        weighted += g;
         dist += (b - a).abs();
+        if let Some(t) = trace {
+            t.push(format!(
+                "GERP exon {ex_start}-{ex_end}{}: interval {a}..{b}, GERP {}, length {} (running {}, {dist})",
+                if last_exon { " (stop codon)" } else if in_affected { " (variant)" } else { "" },
+                fmt_g15(g),
+                (b - a).abs(),
+                fmt_g15(weighted)
+            ));
+        }
     }
     Ok((weighted, dist))
 }
@@ -486,6 +612,9 @@ fn nagnag(
             }
         }
     };
+    if let Some(t) = &mut state.trace {
+        t.push(format!("NAGNAG context {seq} ({} bp)", seq.len()));
+    }
     let b = seq.as_bytes();
     Ok(b.len() == 9 && b.windows(5).any(|w| &w[0..2] == b"AG" && &w[3..5] == b"AG"))
 }

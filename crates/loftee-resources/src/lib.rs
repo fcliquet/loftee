@@ -94,6 +94,8 @@ pub struct FileResources {
     /// `interval_gerp` results: whole-exon terms repeat for every variant
     /// upstream of the exon.
     gerp_memo: Mutex<HashMap<(String, i64, i64), f64>>,
+    /// The same for exact sums (`gerp-exact`).
+    gerp_exact_memo: Mutex<HashMap<(String, i64, i64), f64>>,
     phylocsf: Option<PhyloCsf>,
     ancestor: Option<(Fasta, NameMap)>,
     reference: Option<(Fasta, NameMap)>,
@@ -125,6 +127,7 @@ impl FileResources {
         Ok(FileResources {
             gerp,
             gerp_memo: Mutex::new(HashMap::new()),
+            gerp_exact_memo: Mutex::new(HashMap::new()),
             phylocsf,
             ancestor,
             reference,
@@ -194,6 +197,28 @@ impl Resources for FileResources {
             .loftee_interval_gerp(name, a, b)
             .map_err(|e| ResourceError(e.to_string()))?;
         let mut memo = self.gerp_memo.lock().unwrap();
+        if memo.len() >= GERP_MEMO {
+            memo.clear();
+        }
+        memo.insert(key, v);
+        Ok(v)
+    }
+
+    fn interval_gerp_exact(&self, chrom: &str, a: i64, b: i64) -> Result<f64, ResourceError> {
+        let Some((bw, names)) = &self.gerp else {
+            return Ok(0.0);
+        };
+        let Some(name) = names.get(chrom) else {
+            return Ok(0.0);
+        };
+        let key = (name.to_string(), a, b);
+        if let Some(v) = self.gerp_exact_memo.lock().unwrap().get(&key) {
+            return Ok(*v);
+        }
+        let v = bw
+            .exact_interval_sum(name, a, b)
+            .map_err(|e| ResourceError(e.to_string()))?;
+        let mut memo = self.gerp_exact_memo.lock().unwrap();
         if memo.len() >= GERP_MEMO {
             memo.clear();
         }

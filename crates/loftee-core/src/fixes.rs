@@ -29,11 +29,15 @@ pub enum Fix {
     CompleteCds,
     /// Parse plugin options as real booleans and full paths.
     Options,
+    /// PERCENTILE from the variant's own position, never VEP's 3' shift.
+    PercentileUnshifted,
+    /// GERP_DIST as exact base-level sums, not kent's zoom approximation.
+    GerpExact,
 }
 
 impl Fix {
     /// Every fix, in the order they are listed and written.
-    pub const ALL: [Fix; 9] = [
+    pub const ALL: [Fix; 11] = [
         Fix::AncAllele,
         Fix::AncMultiallelic,
         Fix::MissingResources,
@@ -43,6 +47,8 @@ impl Fix {
         Fix::PhylocsfExonMatch,
         Fix::CompleteCds,
         Fix::Options,
+        Fix::PercentileUnshifted,
+        Fix::GerpExact,
     ];
 
     /// The short name used on the command line and in the output header.
@@ -57,6 +63,8 @@ impl Fix {
             Fix::PhylocsfExonMatch => "phylocsf-exon-match",
             Fix::CompleteCds => "complete-cds",
             Fix::Options => "options",
+            Fix::PercentileUnshifted => "percentile-unshifted",
+            Fix::GerpExact => "gerp-exact",
         }
     }
 
@@ -72,11 +80,15 @@ impl Fix {
             Fix::PhylocsfExonMatch => "PhyloCSF matched by exon coordinates",
             Fix::CompleteCds => "INCOMPLETE_CDS from transcript tags",
             Fix::Options => "plugin options parsed as booleans and paths",
+            Fix::PercentileUnshifted => {
+                "PERCENTILE at the indel's own position (VEP --hgvs shifts it)"
+            }
+            Fix::GerpExact => "GERP_DIST from exact base-level sums, not zoom levels",
         }
     }
 
-    /// Whether the fix is on without any option. All are, today; the method
-    /// stays so that a future fix can ship off by default.
+    /// Whether the fix is on without any option (`--fix-<name>` turns on one
+    /// that is off).
     pub fn default_enabled(self) -> bool {
         true
     }
@@ -194,9 +206,12 @@ mod tests {
     }
 
     #[test]
-    fn defaults_enable_every_fix() {
+    fn defaults_follow_default_enabled() {
         let set = FixSet::defaults();
-        assert!(Fix::ALL.iter().all(|fix| set.is_enabled(*fix)));
+        assert!(Fix::ALL
+            .iter()
+            .all(|fix| set.is_enabled(*fix) == fix.default_enabled()));
+        assert!(set.is_enabled(Fix::GerpExact));
     }
 
     #[test]

@@ -17,6 +17,7 @@ Commands:
   annotate   add LoF, LoF_filter, LoF_flags, LoF_info to each CSQ entry
   pack       build compact resources for one transcript set
   explain    print every intermediate value for one variant
+             (loftee explain CHROM:POS:REF:ALT [--transcript ID] + annotate's options)
   compare    compare the LoF columns of two annotated files
   strip      remove the LoF columns from a VEP+LOFTEE file
   fixes      list the corrections of upstream behaviour and their defaults
@@ -25,7 +26,7 @@ Options:
   -h, --help     print this help
   -V, --version  print the version
 
-`pack` and `explain` are not written yet: see docs/ROADMAP.md.
+`pack` is not written yet (roadmap phase 4): see docs/ROADMAP.md.
 `loftee annotate --help` lists the options of annotate.
 ";
 
@@ -59,6 +60,7 @@ fn main() -> ExitCode {
         Some("oracle-check-models") => oracle_check_models(&args[1..]),
         Some("annotate") => report(commands::annotate(&args[1..])),
         Some("strip") => report(commands::strip_command(&args[1..])),
+        Some("explain") => report(commands::explain(&args[1..])),
         Some("compare") => match commands::compare(&args[1..]) {
             Ok(true) => ExitCode::SUCCESS,
             Ok(false) => ExitCode::FAILURE,
@@ -67,7 +69,7 @@ fn main() -> ExitCode {
                 ExitCode::from(2)
             }
         },
-        Some(command @ ("pack" | "explain")) => {
+        Some(command @ "pack") => {
             eprintln!("loftee {command}: not implemented yet (see docs/ROADMAP.md)");
             ExitCode::from(2)
         }
