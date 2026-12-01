@@ -16,7 +16,7 @@ use flate2::read::MultiGzDecoder;
 use loftee_core::Transcript;
 
 /// One transcript and its version.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Model {
     /// Version of the stable id, as in the CSQ `Feature` (`ENST...`.`3`).
     pub version: Option<u32>,
@@ -45,6 +45,20 @@ impl TranscriptSet {
     /// Whether the set is empty.
     pub fn is_empty(&self) -> bool {
         self.by_id.is_empty()
+    }
+
+    /// Every model, sorted by stable id (a pack stores them so).
+    pub fn sorted(&self) -> Vec<(&str, &Model)> {
+        let mut v: Vec<(&str, &Model)> = self.iter().collect();
+        v.sort_by(|a, b| a.0.cmp(b.0));
+        v
+    }
+
+    /// A set from stored models.
+    pub fn from_models(models: Vec<(String, Model)>) -> Self {
+        TranscriptSet {
+            by_id: models.into_iter().collect(),
+        }
     }
 
     /// Every model, in no particular order.
@@ -180,4 +194,52 @@ fn convert(tr: &fastvep_genome::Transcript, tags_known: bool) -> Model {
             cds_end_nf: flag("cds_end_NF"),
         },
     }
+}
+
+/// Writes the GENCODE-basic part of a GFF3 (plain or gzip) to `dst`
+/// (gzip): a transcript (a feature whose parent is a gene) is kept when its
+/// `tag` has `basic`, with its exons, CDS and UTRs; other lines are kept.
+/// What VEP's `--gencode_basic` leaves, for fastVEP, which lacks it.
+/// Returns (transcripts kept, transcripts read).
+pub fn filter_gencode_basic(src: &Path, dst: &Path) -> Result<(usize, usize), String> {
+    use std::collections::HashSet;
+    use std::io::{BufRead, BufReader, Read, Write};
+    let file = File::open(src).map_err(|e| format!("{}: {e}", src.display()))?;
+    let reader: Box<dyn Read> = if src.extension().is_some_and(|e| e == "gz") {
+        Box::new(MultiGzDecoder::new(file))
+    } else {
+        Box::new(file)
+    };
+    let out = File::create(dst).map_err(|e| format!("{}: {e}", dst.display()))?;
+    let mut gz =
+        flate2::write::GzEncoder::new(std::io::BufWriter::new(out), flate2::Compression::default());
+    let io = |e: std::io::Error| format!("{}: {e}", dst.display());
+    let mut dropped: HashSet<String> = HashSet::new();
+    let (mut kept, mut total) = (0usize, 0usize);
+    for line in BufReader::new(reader).lines() {
+        let line = line.map_err(|e| format!("{}: {e}", src.display()))?;
+        let cols: Vec<&str> = line.splitn(9, '\t').collect();
+        if !line.starts_with('#') && cols.len() == 9 {
+            let attr = |key: &str| {
+                cols[8]
+                    .split(';')
+                    .find_map(|kv| kv.strip_prefix(key).and_then(|v| v.strip_prefix('=')))
+            };
+            let parent = attr("Parent").unwrap_or("");
+            let id = attr("ID").unwrap_or("");
+            if parent.starts_with("gene:") && id.starts_with("transcript:") {
+                total += 1;
+                if !attr("tag").unwrap_or("").split(',').any(|t| t == "basic") {
+                    dropped.insert(id.to_string());
+                    continue;
+                }
+                kept += 1;
+            } else if parent.split(',').any(|p| dropped.contains(p)) {
+                continue;
+            }
+        }
+        writeln!(gz, "{line}").map_err(io)?;
+    }
+    gz.finish().map_err(io)?.flush().map_err(io)?;
+    Ok((kept, total))
 }

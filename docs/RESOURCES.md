@@ -63,6 +63,36 @@ Positions LOFTEE can query, given a set of protein-coding transcripts:
 - To compare against our VEP runs, use **Ensembl 112** (our VEP cache is 112). To compare against gnomAD v4, use **Ensembl 105** (GENCODE v39).
 - Ensembl's GFF3 drops `cds_start_NF`/`cds_end_NF` (fastVEP `VEP_DIVERGENCE.md`). These matter only for `INCOMPLETE_CDS` (`check_complete_cds`, off), and they can be taken from the GTF if needed.
 
+## Packs (`loftee pack`, built 2026-12-01)
+
+LOFTEE's data files are the same for every Ensembl release; which bases are coding is not. A pack cuts the files down to the positions one transcript set can ask for, so it is built per transcript set (GFF3), and again for each new release:
+
+```bash
+# from local files
+loftee pack --gff3 Homo_sapiens.GRCh38.112.basic.gff3.gz --gtf Homo_sapiens.GRCh38.112.gtf.gz \
+    --fasta GRCh38.fasta --resources resources/ -o pack_e112/
+# from the internet: Ensembl's GFF3 and GTF, and LOFTEE's data by HTTP range requests
+loftee pack --download --ensembl-release 112 --gencode-basic --fasta GRCh38.fasta -o pack_e112/
+# then
+loftee annotate --pack pack_e112/ --fasta GRCh38.fasta -i in.vcf.gz -o out.vcf.gz
+```
+
+What a pack holds (Ensembl 112 GENCODE basic, 118,684 transcripts: 230 MB, built in 27 s from local files):
+
+| File | Content | Size |
+|---|---|---|
+| `gerp.bin.zst` | the bigWig's full-resolution records over the union of the protein-coding exons (80.8 Mb), clipped to it, and the zoom records overlapping it, whole, for the zoom levels an exon region is long enough to reach; kent's arithmetic ([`SummarySource`](../crates/loftee-kent/src/lib.rs)) gives the file's bits for any interval inside an exon | 200 MB |
+| `ancestor.bin.zst` | ancestral bases of the coding sequences and of the first and last two bases of every intron (35.6 Mb) | 12 MB |
+| `phylocsf.bin.zst` | the whole PhyloCSF table | 10 MB |
+| `models.bin.zst` | the transcript models (`annotate` needs no GFF3 or GTF); its sha256 is in the manifest and in each output's `##LoF_mode` | 7.8 MB |
+| `manifest.json` | format, loftee version, transcript sets, sources, coverage | |
+
+- **Several releases in one pack**: repeat `--gff3`; the first gives the stored models, the others widen the coverage. `annotate --pack DIR --gff3 OTHER.gff3` reads another release's models against the pack.
+- **Outside the pack**: a GERP interval or an ancestral base the pack does not cover is an error naming the position, never a silent 0.
+- **The reference FASTA stays an input**: intron motifs, NAGNAG contexts and VEP's `--hgvs` shift read it.
+- **The GERP file itself** cannot give zoom level 0 for 19 exons at the end of chromosome Y (PAR2): their index points to a block of negative size. The pack records them (`gerp_zoom_gaps` in the manifest), and a query that needs that level there fails, as on the file.
+- **Download**: `--download` fetches LOFTEE's three files from their public host (`https://personal.broadinstitute.org/konradk/loftee_data/GRCh38`) into `--download-dir` once, in parallel 64 MiB chunks, resumable after an interruption, and checked against the sha256 sums of production's copies (the host serves the same files); later packs reuse them, so a new release costs the 30 s of the pack, not 13 GB. Reading only the needed ranges was tried and dropped: a pack touches 9,487 of the bigWig's 12,033 MiB (exons are spread over the genome) and 845 of the ancestor's 844 MiB, and the host gives about 160 kB/s per connection and 0.75–1 MB/s with 8 in parallel: the whole 13 GB takes about 5 hours, once per machine (resumed and checked on the 885 MB ancestor file, 2026-12-01). `--ensembl-release N` fetches the GFF3 and GTF from `ftp.ensembl.org`; `--gencode-basic` keeps the GENCODE-basic transcripts, as VEP's `--gencode_basic`, and writes that GFF3 for fastVEP. `loftee fetch URL DST [--sha256 HEX]` is the downloader on its own.
+
 ## Splice-prediction data (phase 6)
 
 `maxEntScan/me2x5`, `splicemodels/` (me2x3acc1–9, splice5sequences: a few MB), and `splice_data/`: logistic models (`donor_model.txt`, `acceptor_model.txt`), SVM (`de_novo_donor_SVM/sv.txt` 171 kB, center, scale, misc), donor decoys, and ESE/ESS/ISE/ISS motif lists. All small, so they can be embedded in the binary once their licence is checked.

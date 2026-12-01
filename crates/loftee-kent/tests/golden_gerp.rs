@@ -6,7 +6,7 @@
 use std::path::PathBuf;
 
 use loftee_core::perl::fmt_g15;
-use loftee_kent::BigWig;
+use loftee_kent::{BigWig, SummarySource};
 
 fn resources() -> PathBuf {
     std::env::var_os("LOFTEE_RESOURCES")

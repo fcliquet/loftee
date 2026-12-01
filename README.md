@@ -46,6 +46,8 @@ consequences.
 # VEP or fastVEP output, without the LOFTEE plugin
 loftee annotate --gff3 Homo_sapiens.GRCh38.112.gff3.gz --gtf Homo_sapiens.GRCh38.112.gtf.gz \
     --resources resources/ -i in.vep.vcf.gz -o out.vcf.gz
+# several threads (the output is the same, in the input's order)
+loftee annotate --threads 8 ...
 # BCF: through bcftools
 bcftools view in.bcf | loftee annotate ... | bcftools view -Ob -o out.bcf
 # the plugin's exact output, or with one fix off
@@ -58,6 +60,17 @@ loftee strip -i vep_loftee.vcf.gz -o stripped.vcf
 loftee compare a.vcf.gz b.vcf.gz
 # two annotators on the same variants (VEP+LOFTEE against fastVEP+loftee)
 loftee compare --keyed vep_loftee.vcf.gz fastvep_loftee.vcf.gz
+```
+
+With a **pack** (`loftee pack`, see [docs/RESOURCES.md](docs/RESOURCES.md#packs-loftee-pack-built-2026-12-01)), LOFTEE's 13 GB of data shrink to about 230 MB cut for one transcript set, and `annotate` needs no GFF3:
+
+```bash
+# build it once per Ensembl release, from local files or from the internet
+loftee pack --gff3 Homo_sapiens.GRCh38.112.basic.gff3.gz --gtf Homo_sapiens.GRCh38.112.gtf.gz \
+    --fasta GRCh38.fasta --resources resources/ -o pack_e112/
+loftee pack --download --ensembl-release 112 --gencode-basic --fasta GRCh38.fasta -o pack_e112/
+# then
+loftee annotate --pack pack_e112/ --fasta GRCh38.fasta -i in.vep.vcf.gz -o out.vcf.gz
 ```
 
 `--resources DIR` finds `gerp_conservation_scores.homo_sapiens.GRCh38.bw`, `loftee.sql`, `human_ancestor.fa.gz` and `GRCh38.fasta` by name; `--gerp-bigwig`, `--conservation`, `--human-ancestor` and `--fasta` give them one by one. By default every one is required; `--compat` runs without the missing ones, as the plugin does.

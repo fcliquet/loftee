@@ -27,6 +27,70 @@ const BIGWIG_SIG: u32 = 0x888F_FC26;
 const BPT_SIG: u32 = 0x78CA_8C91;
 const CIR_TREE_SIG: u32 = 0x2468_ACE0;
 
+/// Bytes at any offset: a local file, or a remote one read by HTTP range
+/// requests (`loftee pack --download`).
+pub trait RandomAccess: Send + Sync + fmt::Debug {
+    /// Fills `buf` from `offset`.
+    fn read_exact_at(&self, buf: &mut [u8], offset: u64) -> io::Result<()>;
+    /// What to call it in messages (a path or a URL).
+    fn name(&self) -> String;
+    /// Bytes read so far.
+    fn bytes_read(&self) -> u64;
+    /// Distinct 1 MiB pages read so far (what a remote read must fetch at least).
+    fn pages_touched(&self) -> u64 {
+        0
+    }
+}
+
+/// A local file as a [`RandomAccess`] (positioned reads, so threads share it).
+#[derive(Debug)]
+pub struct FileSource {
+    file: File,
+    path: PathBuf,
+    read: std::sync::atomic::AtomicU64,
+    pages: std::sync::Mutex<std::collections::HashSet<u64>>,
+}
+
+impl FileSource {
+    /// Opens a file.
+    pub fn open(path: impl AsRef<Path>) -> io::Result<Self> {
+        let path = path.as_ref().to_path_buf();
+        Ok(FileSource {
+            file: File::open(&path)?,
+            path,
+            read: Default::default(),
+            pages: Default::default(),
+        })
+    }
+}
+
+impl RandomAccess for FileSource {
+    fn read_exact_at(&self, buf: &mut [u8], offset: u64) -> io::Result<()> {
+        FileExt::read_exact_at(&self.file, buf, offset)?;
+        self.read
+            .fetch_add(buf.len() as u64, std::sync::atomic::Ordering::Relaxed);
+        if !buf.is_empty() {
+            let mut pages = self.pages.lock().unwrap();
+            for page in (offset >> 20)..=((offset + buf.len() as u64 - 1) >> 20) {
+                pages.insert(page);
+            }
+        }
+        Ok(())
+    }
+
+    fn pages_touched(&self) -> u64 {
+        self.pages.lock().unwrap().len() as u64
+    }
+
+    fn name(&self) -> String {
+        self.path.display().to_string()
+    }
+
+    fn bytes_read(&self) -> u64 {
+        self.read.load(std::sync::atomic::Ordering::Relaxed)
+    }
+}
+
 /// An error opening or reading a bigWig file.
 #[derive(Debug)]
 pub enum Error {
@@ -82,14 +146,21 @@ pub struct Interval {
 
 /// One zoom-level record (`struct bbiSummary`); values stay `f32` as in kent.
 #[derive(Debug, Clone, Copy, PartialEq)]
-struct ZoomRecord {
-    start: u32,
-    end: u32,
-    valid_count: u32,
-    min_val: f32,
-    max_val: f32,
-    sum_data: f32,
-    sum_squares: f32,
+pub struct ZoomRecord {
+    /// 0-based start.
+    pub start: u32,
+    /// End, exclusive.
+    pub end: u32,
+    /// Bases with data.
+    pub valid_count: u32,
+    /// Lowest value.
+    pub min_val: f32,
+    /// Highest value.
+    pub max_val: f32,
+    /// Sum of the values.
+    pub sum_data: f32,
+    /// Sum of the squared values.
+    pub sum_squares: f32,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -107,91 +178,29 @@ pub struct Chrom {
     pub size: u32,
 }
 
-/// An open bigWig file.
-#[derive(Debug)]
-pub struct BigWig {
-    path: PathBuf,
-    file: File,
-    swapped: bool,
-    uncompress_buf_size: u32,
-    unzoomed_index_offset: u64,
-    /// Zoom levels in file order (kent keeps them in a list in that order).
-    zooms: Vec<ZoomLevel>,
-    chroms: HashMap<String, Chrom>,
-    /// Decompressed data blocks by file offset (cleared when full).
-    blocks: Mutex<HashMap<u64, Arc<Vec<u8>>>>,
-}
-
-/// Blocks kept in memory before the cache is cleared (~4 KB to ~100 KB each).
-const BLOCK_CACHE: usize = 8192;
-
-impl BigWig {
-    /// Opens a bigWig file and reads its header, zoom levels and chromosomes.
-    pub fn open(path: impl AsRef<Path>) -> Result<Self, Error> {
-        let path = path.as_ref().to_path_buf();
-        let file = File::open(&path).map_err(|e| Error::Io(path.clone(), e))?;
-        let mut bw = BigWig {
-            path,
-            file,
-            swapped: false,
-            uncompress_buf_size: 0,
-            unzoomed_index_offset: 0,
-            zooms: Vec::new(),
-            chroms: HashMap::new(),
-            blocks: Mutex::new(HashMap::new()),
-        };
-        let header = bw.read_at(0, 64)?;
-        let magic = u32::from_le_bytes(header[0..4].try_into().unwrap());
-        if magic == BIGWIG_SIG {
-            bw.swapped = false;
-        } else if magic.swap_bytes() == BIGWIG_SIG {
-            bw.swapped = true;
-        } else {
-            return Err(bw.format("not a bigWig file"));
-        }
-        let mut r = Reader::new(&header, bw.swapped);
-        r.u32(); // magic
-        let _version = r.u16();
-        let zoom_levels = r.u16();
-        let chrom_tree_offset = r.u64();
-        let _unzoomed_data_offset = r.u64();
-        bw.unzoomed_index_offset = r.u64();
-        let _field_count = r.u16();
-        let _defined_field_count = r.u16();
-        let _auto_sql_offset = r.u64();
-        let _total_summary_offset = r.u64();
-        bw.uncompress_buf_size = r.u32();
-
-        let zoom_bytes = bw.read_at(64, 24 * zoom_levels as usize)?;
-        let mut r = Reader::new(&zoom_bytes, bw.swapped);
-        for _ in 0..zoom_levels {
-            let reduction = r.u32();
-            r.u32(); // reserved
-            let _data_offset = r.u64();
-            let index_offset = r.u64();
-            bw.zooms.push(ZoomLevel {
-                reduction,
-                index_offset,
-            });
-        }
-        bw.read_chrom_tree(chrom_tree_offset)?;
-        Ok(bw)
-    }
-
-    /// The file's chromosome, by its exact name in the file.
-    pub fn chrom(&self, name: &str) -> Option<Chrom> {
-        self.chroms.get(name).copied()
-    }
-
-    /// The chromosome names of the file.
-    pub fn chrom_names(&self) -> impl Iterator<Item = &str> {
-        self.chroms.keys().map(String::as_str)
-    }
+/// What kent's summary path reads, from a bigWig file or from a pack cut out
+/// of one. The summary arithmetic is in the default methods, so every source
+/// gives bit-identical values from the same records.
+pub trait SummarySource {
+    /// A chromosome, by its exact name in the source.
+    fn chrom(&self, name: &str) -> Option<Chrom>;
 
     /// The zoom levels' reductions, in file order.
-    pub fn zoom_reductions(&self) -> Vec<u32> {
-        self.zooms.iter().map(|z| z.reduction).collect()
-    }
+    fn zoom_reductions(&self) -> Vec<u32>;
+
+    /// `bigWigIntervalQuery`: full-resolution records overlapping
+    /// `[start, end)`, clipped to it, in file order.
+    fn intervals(&self, chrom: &str, start: u32, end: u32) -> Result<Vec<Interval>, Error>;
+
+    /// `bbiSummariesInRegion`: the records of zoom level `level` (its index
+    /// in `zoom_reductions`) overlapping `[start, end)`, whole, in file order.
+    fn zoom_records(
+        &self,
+        level: usize,
+        chrom: &str,
+        start: u32,
+        end: u32,
+    ) -> Result<Vec<ZoomRecord>, Error>;
 
     /// LOFTEE's `get_interval_gerp(chrom, a, b)` (`gerp_dist.pl:70-79`): the
     /// sum over the 1-based closed interval between `a` and `b`, as
@@ -201,7 +210,7 @@ impl BigWig {
     /// both ends are clipped to the chromosome, a reversed interval is swapped
     /// (`Bio::SeqFeature::Lite`), an unknown chromosome or a region without
     /// data gives 0.
-    pub fn loftee_interval_gerp(&self, chrom: &str, a: i64, b: i64) -> Result<f64, Error> {
+    fn loftee_interval_gerp(&self, chrom: &str, a: i64, b: i64) -> Result<f64, Error> {
         let Some(c) = self.chrom(chrom) else {
             return Ok(0.0);
         };
@@ -235,7 +244,7 @@ impl BigWig {
     /// (swapped if reversed), base by base from the full-resolution records,
     /// bases without data counting 0. What `loftee_interval_gerp`
     /// approximates from 80 bp up.
-    pub fn exact_interval_sum(&self, chrom: &str, a: i64, b: i64) -> Result<f64, Error> {
+    fn exact_interval_sum(&self, chrom: &str, a: i64, b: i64) -> Result<f64, Error> {
         let Some(c) = self.chrom(chrom) else {
             return Ok(0.0);
         };
@@ -253,54 +262,31 @@ impl BigWig {
     /// `bigWigSummaryArrayExtended` with one summary element over the
     /// 0-based half-open `[start, end)`. `None` when kent returns FALSE
     /// (no data, unknown chromosome, empty range).
-    pub fn summary(
-        &self,
-        chrom: &str,
-        start: u32,
-        end: u32,
-    ) -> Result<Option<SummaryElement>, Error> {
+    fn summary(&self, chrom: &str, start: u32, end: u32) -> Result<Option<SummaryElement>, Error> {
         if start >= end {
             return Ok(None);
         }
         let base_size = end - start;
         let full_reduction = base_size as i32; // summarySize = 1
         let zoom_level = (full_reduction / 2).max(0);
-        match self.best_zoom(zoom_level) {
-            Some(zoom) => self.summary_from_zoom(zoom, chrom, start, end),
+        match best_zoom(&self.zoom_reductions(), zoom_level) {
+            Some(level) => self.summary_from_zoom(level, chrom, start, end),
             None => self.summary_from_full(chrom, start, end),
         }
-    }
-
-    /// `bbiBestZoom`: the closest zoom level whose reduction is at most
-    /// `desired`, or none when `desired <= 1`.
-    fn best_zoom(&self, desired: i32) -> Option<ZoomLevel> {
-        if desired <= 1 {
-            return None;
-        }
-        let mut closest_diff = i32::MAX;
-        let mut closest = None;
-        for level in &self.zooms {
-            let diff = desired.wrapping_sub(level.reduction as i32);
-            if diff >= 0 && diff < closest_diff {
-                closest_diff = diff;
-                closest = Some(*level);
-            }
-        }
-        closest
     }
 
     /// `bbiSummaryArrayFromZoom` + `bbiSummarySlice` for one element.
     fn summary_from_zoom(
         &self,
-        zoom: ZoomLevel,
+        level: usize,
         chrom: &str,
         start: u32,
         end: u32,
     ) -> Result<Option<SummaryElement>, Error> {
-        let Some(c) = self.chrom(chrom) else {
+        if self.chrom(chrom).is_none() {
             return Ok(None);
-        };
-        let records = self.zoom_records(zoom, c.id, start, end)?;
+        }
+        let records = self.zoom_records(level, chrom, start, end)?;
         if records.is_empty() {
             return Ok(None);
         }
@@ -398,6 +384,127 @@ impl BigWig {
         let el = normalize_count(count_factor, min_val, max_val, sum_data, sum_squares);
         Ok((el.valid_count != 0).then_some(el))
     }
+}
+
+/// `bbiBestZoom`: the index of the closest zoom level whose reduction is at
+/// most `desired`, or none when `desired <= 1`.
+pub fn best_zoom(reductions: &[u32], desired: i32) -> Option<usize> {
+    if desired <= 1 {
+        return None;
+    }
+    let mut closest_diff = i32::MAX;
+    let mut closest = None;
+    for (i, &reduction) in reductions.iter().enumerate() {
+        let diff = desired.wrapping_sub(reduction as i32);
+        if diff >= 0 && diff < closest_diff {
+            closest_diff = diff;
+            closest = Some(i);
+        }
+    }
+    closest
+}
+
+/// An open bigWig file.
+#[derive(Debug)]
+pub struct BigWig {
+    path: PathBuf,
+    file: Box<dyn RandomAccess>,
+    swapped: bool,
+    uncompress_buf_size: u32,
+    unzoomed_index_offset: u64,
+    /// Zoom levels in file order (kent keeps them in a list in that order).
+    zooms: Vec<ZoomLevel>,
+    chroms: HashMap<String, Chrom>,
+    /// Decompressed data blocks by file offset (cleared when full).
+    blocks: Mutex<HashMap<u64, Arc<Vec<u8>>>>,
+}
+
+/// Blocks kept in memory before the cache is cleared (~4 KB to ~100 KB each).
+const BLOCK_CACHE: usize = 8192;
+
+impl BigWig {
+    /// Opens a bigWig file and reads its header, zoom levels and chromosomes.
+    pub fn open(path: impl AsRef<Path>) -> Result<Self, Error> {
+        let path = path.as_ref().to_path_buf();
+        let file = FileSource::open(&path).map_err(|e| Error::Io(path.clone(), e))?;
+        Self::open_source(Box::new(file))
+    }
+
+    /// Opens a bigWig from any [`RandomAccess`] source.
+    pub fn open_source(file: Box<dyn RandomAccess>) -> Result<Self, Error> {
+        let path = PathBuf::from(file.name());
+        let mut bw = BigWig {
+            path,
+            file,
+            swapped: false,
+            uncompress_buf_size: 0,
+            unzoomed_index_offset: 0,
+            zooms: Vec::new(),
+            chroms: HashMap::new(),
+            blocks: Mutex::new(HashMap::new()),
+        };
+        let header = bw.read_at(0, 64)?;
+        let magic = u32::from_le_bytes(header[0..4].try_into().unwrap());
+        if magic == BIGWIG_SIG {
+            bw.swapped = false;
+        } else if magic.swap_bytes() == BIGWIG_SIG {
+            bw.swapped = true;
+        } else {
+            return Err(bw.format("not a bigWig file"));
+        }
+        let mut r = Reader::new(&header, bw.swapped);
+        r.u32(); // magic
+        let _version = r.u16();
+        let zoom_levels = r.u16();
+        let chrom_tree_offset = r.u64();
+        let _unzoomed_data_offset = r.u64();
+        bw.unzoomed_index_offset = r.u64();
+        let _field_count = r.u16();
+        let _defined_field_count = r.u16();
+        let _auto_sql_offset = r.u64();
+        let _total_summary_offset = r.u64();
+        bw.uncompress_buf_size = r.u32();
+
+        let zoom_bytes = bw.read_at(64, 24 * zoom_levels as usize)?;
+        let mut r = Reader::new(&zoom_bytes, bw.swapped);
+        for _ in 0..zoom_levels {
+            let reduction = r.u32();
+            r.u32(); // reserved
+            let _data_offset = r.u64();
+            let index_offset = r.u64();
+            bw.zooms.push(ZoomLevel {
+                reduction,
+                index_offset,
+            });
+        }
+        bw.read_chrom_tree(chrom_tree_offset)?;
+        Ok(bw)
+    }
+
+    /// The file's chromosome, by its exact name in the file.
+    pub fn chrom(&self, name: &str) -> Option<Chrom> {
+        self.chroms.get(name).copied()
+    }
+
+    /// The chromosome names of the file.
+    pub fn chrom_names(&self) -> impl Iterator<Item = &str> {
+        self.chroms.keys().map(String::as_str)
+    }
+
+    /// Bytes read from the source so far.
+    pub fn bytes_read(&self) -> u64 {
+        self.file.bytes_read()
+    }
+
+    /// Distinct 1 MiB pages of the source read so far.
+    pub fn pages_touched(&self) -> u64 {
+        self.file.pages_touched()
+    }
+
+    /// The zoom levels' reductions, in file order.
+    pub fn zoom_reductions(&self) -> Vec<u32> {
+        self.zooms.iter().map(|z| z.reduction).collect()
+    }
 
     /// `bigWigIntervalQuery`: full-resolution records overlapping
     /// `[start, end)`, clipped to it, in file order.
@@ -466,7 +573,7 @@ impl BigWig {
 
     /// `bbiSummariesInRegion`: zoom records of one chromosome overlapping
     /// `[start, end)`, in file order.
-    fn zoom_records(
+    fn zoom_records_of(
         &self,
         zoom: ZoomLevel,
         chrom_id: u32,
@@ -624,6 +731,10 @@ impl BigWig {
     }
 
     fn read_at(&self, offset: u64, len: usize) -> Result<Vec<u8>, Error> {
+        // A damaged index can give any size: refuse rather than allocate it.
+        if len > 1 << 30 {
+            return Err(self.format(&format!("a read of {len} bytes at {offset}")));
+        }
         let mut buf = vec![0u8; len];
         self.file
             .read_exact_at(&mut buf, offset)
@@ -633,6 +744,34 @@ impl BigWig {
 
     fn format(&self, what: &str) -> Error {
         Error::Format(self.path.clone(), what.to_string())
+    }
+}
+
+impl SummarySource for BigWig {
+    fn chrom(&self, name: &str) -> Option<Chrom> {
+        BigWig::chrom(self, name)
+    }
+
+    fn zoom_reductions(&self) -> Vec<u32> {
+        BigWig::zoom_reductions(self)
+    }
+
+    fn intervals(&self, chrom: &str, start: u32, end: u32) -> Result<Vec<Interval>, Error> {
+        BigWig::intervals(self, chrom, start, end)
+    }
+
+    fn zoom_records(
+        &self,
+        level: usize,
+        chrom: &str,
+        start: u32,
+        end: u32,
+    ) -> Result<Vec<ZoomRecord>, Error> {
+        let (Some(zoom), Some(c)) = (self.zooms.get(level).copied(), BigWig::chrom(self, chrom))
+        else {
+            return Ok(Vec::new());
+        };
+        self.zoom_records_of(zoom, c.id, start, end)
     }
 }
 
@@ -744,7 +883,7 @@ mod tests {
     fn with_zooms(reductions: &[u32]) -> BigWig {
         BigWig {
             path: PathBuf::new(),
-            file: File::open("/dev/null").unwrap(),
+            file: Box::new(FileSource::open("/dev/null").unwrap()),
             swapped: false,
             uncompress_buf_size: 0,
             unzoomed_index_offset: 0,
@@ -762,13 +901,15 @@ mod tests {
 
     #[test]
     fn best_zoom_follows_kent() {
-        let bw = with_zooms(&[40, 160, 640]);
-        assert!(bw.best_zoom(1).is_none());
-        assert!(bw.best_zoom(39).is_none());
-        assert_eq!(bw.best_zoom(40).unwrap().reduction, 40);
-        assert_eq!(bw.best_zoom(159).unwrap().reduction, 40);
-        assert_eq!(bw.best_zoom(160).unwrap().reduction, 160);
-        assert_eq!(bw.best_zoom(100_000).unwrap().reduction, 640);
+        let r = [40, 160, 640];
+        assert!(best_zoom(&r, 1).is_none());
+        assert!(best_zoom(&r, 39).is_none());
+        assert_eq!(best_zoom(&r, 40), Some(0));
+        assert_eq!(best_zoom(&r, 159), Some(0));
+        assert_eq!(best_zoom(&r, 160), Some(1));
+        assert_eq!(best_zoom(&r, 100_000), Some(2));
+        let bw = with_zooms(&r);
+        assert_eq!(bw.zoom_reductions(), r.to_vec());
     }
 
     #[test]

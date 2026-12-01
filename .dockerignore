@@ -1,0 +1,5 @@
+target/
+data/
+resources/
+.git/
+**/__pycache__/

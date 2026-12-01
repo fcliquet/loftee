@@ -18,6 +18,11 @@ loftee-resources = { workspace = true }
 loftee-io = { workspace = true }
 flate2 = { workspace = true }
 noodles-bgzf = "0.46"
+rayon = { workspace = true }
+loftee-kent = { workspace = true }
+
+[dev-dependencies]
+flate2 = { workspace = true }
 
 [lints]
 workspace = true

@@ -197,7 +197,7 @@ pub struct Annotator<'a> {
     /// Transcript models.
     pub models: &'a TranscriptSet,
     /// Resource files.
-    pub resources: &'a dyn Resources,
+    pub resources: &'a (dyn Resources + Sync),
     /// Parameters and fixes.
     pub params: Params,
     /// Warn instead of stopping on a transcript missing from the models.
@@ -209,7 +209,12 @@ pub struct Annotator<'a> {
     /// Whether the input's VEP ran with `--hgvs`; `None`: read it from the
     /// `##VEP-command-line` header.
     pub vep_hgvs: Option<bool>,
+    /// Threads for the records (the output keeps the input's order).
+    pub threads: usize,
 }
+
+/// Records annotated together; the output is written batch by batch, in order.
+const BATCH: usize = 4096;
 
 /// Whether a `##VEP-command-line` ran HGVSp with 3' shifting.
 pub fn command_line_has_hgvs(line: &str) -> bool {
@@ -236,6 +241,11 @@ impl Annotator<'_> {
         let mut stats = Stats::default();
         let mut vcf_lengths = std::collections::HashMap::new();
         let io = |e: std::io::Error| e.to_string();
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(self.threads.max(1))
+            .build()
+            .map_err(|e| e.to_string())?;
+        let mut batch: Vec<String> = Vec::with_capacity(BATCH);
         for line in input.lines() {
             let line = line.map_err(io)?;
             if let Some(rest) = line.strip_prefix("##") {
@@ -284,12 +294,50 @@ impl Annotator<'_> {
                 writeln!(out, "{line}").map_err(io)?;
                 continue;
             }
+            batch.push(line);
+            if batch.len() == BATCH {
+                let layout = layout.as_ref().ok_or("no CSQ header line")?;
+                self.flush(&pool, &mut batch, layout, &params, &mut stats, &mut out)?;
+            }
+        }
+        if !batch.is_empty() {
             let layout = layout.as_ref().ok_or("no CSQ header line")?;
-            stats.records += 1;
-            let annotated = self.record(&line, layout, &params, &mut stats)?;
-            writeln!(out, "{annotated}").map_err(io)?;
+            self.flush(&pool, &mut batch, layout, &params, &mut stats, &mut out)?;
         }
         Ok(stats)
+    }
+
+    /// Annotates a batch of records on the pool and writes them in order.
+    fn flush(
+        &self,
+        pool: &rayon::ThreadPool,
+        batch: &mut Vec<String>,
+        layout: &CsqLayout,
+        params: &Params,
+        stats: &mut Stats,
+        mut out: impl Write,
+    ) -> Result<(), String> {
+        use rayon::prelude::*;
+        let results: Vec<Result<(String, Stats), String>> = pool.install(|| {
+            batch
+                .par_iter()
+                .map(|line| {
+                    let mut st = Stats::default();
+                    self.record(line, layout, params, &mut st)
+                        .map(|annotated| (annotated, st))
+                })
+                .collect()
+        });
+        for r in results {
+            let (annotated, st) = r?;
+            stats.records += 1;
+            stats.entries += st.entries;
+            stats.lof += st.lof;
+            stats.missing += st.missing;
+            writeln!(out, "{annotated}").map_err(|e| e.to_string())?;
+        }
+        batch.clear();
+        Ok(())
     }
 
     fn record(

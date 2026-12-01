@@ -61,7 +61,7 @@ Roadmap for loftee, written 2026-11-30 before any code. Each phase ends at a gat
 - [x] Mode A test in git: every 50th panel record, the ANC targets and the small-intron deletions as VEP wrote them (`oracle/golden/modeA_*.vep.vcf.gz`, 520 kB), `crates/loftee-cli/tests/mode_a.rs` (2026-12-01)
 - [x] **T3 production** (36 families, `*.rare.VEP_GRCh38_112_standard.vcf.gz`, copied to git-ignored `data/t3/`): with `--compat` and no ancestor file (production as deployed), **all 25,748,840 CSQ entries identical**. Found on the way: VEP `--hgvs` (production runs it) moves PERCENTILE of 662 indel rows to the 3′-shifted position; reproduced in compat (`shift.rs`), fixed by the new `percentile-unshifted`. Confirmed on the oracle: the panel rerun with `--hgvs` moves 33,528 of 491,605 PERCENTILE values, and loftee `--compat` gives all 491,605 entries identical; every 50th record of it is in the Mode A test (2026-12-01)
 - [x] Defaults against production (T3), before `gerp-exact` was on: no HC/LC change in 4,102 LoF rows (3,431 HC, 671 LC); 1,113 entries change in info/flags only: PhyloCSF (`phylocsf-exon-match`, `phylocsf-flag`) and PERCENTILE (`percentile-unshifted`). No ANC_ALLELE among the 771 LoF SNVs (2026-12-01)
-- [ ] **Gate** still open: threads (1 vs N, phase 4)
+- [x] **Gate**: threads (1 vs N): byte-identical (phase 4, 2026-12-01)
 - [x] GERP default: exact base-level sums with the −58 cutoff kept (fix `gerp-exact`, on by default; `--compat-gerp-exact` gives the plugin's approximation). Decided 2026-12-01 from:
   - T2+T4 (13 M LoF rows): 73,501 rows lose END_TRUNC (LC→HC, 11% of END_TRUNC), 1,671 gain it;
   - T3 (4,102 LoF rows): 14 of 480 END_TRUNC lost, 1 gained;
@@ -75,17 +75,25 @@ Roadmap for loftee, written 2026-11-30 before any code. Each phase ends at a gat
   - 113,967 entries only from fastVEP: GENCODE-basic transcripts of the GFF3 that VEP's 112 cache lacks (19 transcripts in T2 a alone);
   - 7,741 entries only from VEP: two transcripts on `chr16_KI270728v1_random`, whose sequence fastVEP cannot read (the FASTA has UCSC names, the GFF3 `KI270728.1`), so it gives them no coding consequence. A fastVEP contig-naming gap.
 - [x] **T3 (36 production families, `--vep-hgvs yes`, no ancestor, as deployed): 4,102 LoF entries in both, 4,093 identical, 0 differing with the same inputs**; 9 production calls lost (start/stop indels as above), 23 gained (transcripts missing from the cache), none only in production (2026-12-01)
-- [ ] Report to fastVEP: UCSC names of unplaced contigs in the FASTA; `--gencode_basic`
+- [x] Reported to fastVEP: UCSC names of unplaced and alt contigs, https://github.com/Huang-lab/fastVEP/issues/198 (2026-12-01)
 - [ ] T5: gnomAD v4.1 `vep` field, Ensembl 105 GFF3 (needs gnomAD's exact LOFTEE parameters)
-- [ ] `LOFTEE` process in ghfc-ngs after fastVEP (behind a param, VEP kept as default); pywombat tables compared on a few families: same `VEP_LoF*` columns
+- [x] Image `fastvep-loftee` (`docker/Dockerfile`: fastVEP's official v0.6.2 release binary, sha256 checked, + loftee cross-compiled + htslib, linux/amd64, 42 MB), kept private: an Apptainer `.sif` on Maestro, no registry (2026-12-01)
+- [x] ghfc-ngs branch `fastvep-loftee`: `annotation_engine: fastvep` runs `FASTVEP_LOFTEE` in place of `VEP_ANNOTATION` (same output name and place, so `BCFTOOLS_ANNOTATE` and Wombat are unchanged), loftee defaults (`loftee_args: "--compat"` for the plugin); params validated and documented; a stub pass and three refusal tests; every existing stub list unchanged (2026-12-01)
+- [x] On Maestro, the step's commands on three production families: 54–68 s each on 8 cores, under 1 GB (production VEP: 12–16 min on 18 cores). With `--compat --vep-hgvs yes`: 0 LoF differences with the same inputs, 8 at start/stop codons, 2 gained; `CLIN_SIG` identical variant by variant (the Wombat filters read it) (2026-12-01)
+- [ ] Merge the ghfc-ngs branch; production copies of the image, the GENCODE-basic GFF3, its compiled cache and the GTF (proposed: `scratch-cache/fastvep-loftee/`)
+- [ ] Wombat tables on a few families with the pipeline itself; MNV re-annotation (`VEP_MNV_ANNOTATION`) still runs VEP
 - [ ] **Gate**: Mode B differences all explained (done on T2–T4 and T3); the Wombat `rare_high_impact`/`rare_homalt` tables equal, or differing only where fastVEP's consequences differ
 
 ## Phase 4: packs and speed
 
-- [ ] `loftee pack`: GERP subset with zoom levels, ancestor bases, PhyloCSF table, sequence edges; fingerprints
-- [ ] Equality test pack vs original at every covered position; Mode A rerun on packs
-- [ ] Threads with ordered output; benchmark on T3 and on a whole cohort against VEP+LOFTEE
-- [ ] Container image; resources on Maestro
+- [x] `loftee pack` (2026-12-01): LOFTEE's data cut to the positions of one transcript set (GERP over the protein-coding exon union as the bigWig's own records and reachable zoom records, ancestor over CDS and intron edges, PhyloCSF table, transcript models), checksummed manifest; `annotate --pack DIR --fasta REF` (models from the pack unless `--gff3`); a position outside the pack is an error. Ensembl 112 GENCODE basic: 230 MB against 13 GB, built in 27 s, annotate starts in about 1 s instead of 7. Repeated `--gff3` widens the coverage to several releases. Reproducible: the same inputs give the same pack, byte for byte
+- [x] Pack options for new releases: `--ensembl-release N` (GFF3 and GTF from ftp.ensembl.org), `--gencode-basic` (and the filtered GFF3 for fastVEP), `--download` (LOFTEE's files fetched once into a download directory: parallel 64 MiB chunks, resumable, sha256-checked; `loftee fetch` on its own). Reading only the needed ranges remotely was measured and dropped: a pack touches 79% of the bigWig and all of the ancestor file (2026-12-01)
+- [x] **Pack gate**: `annotate --pack` against the original files, byte for byte, in compat and default mode, on T2, T4, the ANC targets, the small-intron deletions and the 36 production families (92 of 92 runs identical, 19.8 M records per mode); a pack test in the suite (chr21–22 pack on the Mode A fixtures, and a refusal outside it) (2026-12-01)
+- [x] The GERP bigWig's own zoom index is unreadable for 19 exon regions at the end of chromosome Y (PAR2), at zoom level 0 (a block of negative size): the pack records them and a query that needs them fails, as on the file (2026-12-01)
+- [x] Threads with ordered output (`--threads N`, batches of 4,096 records on a rayon pool; positioned reads in the bgzip reader): T4 a, 1.37 M records, 24.7 s on 1 thread, 14.5 s on 4, 12.3 s on 8 or 16, of which about 7 s is reading the GFF3 and GTF (2026-12-01)
+- [x] **Determinism gate**: 1, 4, 8 and 16 threads give byte-identical output, and `--compat` stays equal to the plugin on all 5,959,789 entries (2026-12-01)
+- [ ] Benchmark on a whole cohort against VEP+LOFTEE
+- [x] Container image (`docker/Dockerfile`, with fastVEP); resources on Maestro (test area, phase 3)
 
 ## Phase 5: GRCh37 profile
 

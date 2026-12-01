@@ -19,6 +19,13 @@ loftee-io = { path = "crates/loftee-io" }
 fastvep-cache = { git = "https://github.com/Huang-lab/fastVEP", rev = "cc741302e3ce4b39f55d9ff39a0440974dbb76f3" }
 fastvep-genome = { git = "https://github.com/Huang-lab/fastVEP", rev = "cc741302e3ce4b39f55d9ff39a0440974dbb76f3" }
 fastvep-core = { git = "https://github.com/Huang-lab/fastVEP", rev = "cc741302e3ce4b39f55d9ff39a0440974dbb76f3" }
+rayon = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+bincode = "1"
+zstd = "0.13"
+sha2 = "0.10"
+ureq = "2"
 rusqlite = { version = "0.32", features = ["bundled"] }
 
 [workspace.lints.rust]

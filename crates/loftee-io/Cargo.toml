@@ -14,6 +14,8 @@ fastvep-cache = { workspace = true }
 fastvep-genome = { workspace = true }
 fastvep-core = { workspace = true }
 flate2 = { workspace = true }
+rayon = { workspace = true }
+serde = { workspace = true }
 
 [lints]
 workspace = true

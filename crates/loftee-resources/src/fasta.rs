@@ -5,12 +5,11 @@
 //! its `.fai`; a bgzip file also needs its `.gzi`, as samtools writes them.
 
 use std::collections::HashMap;
-use std::fs::File;
-use std::io::{BufReader, Read, Seek, SeekFrom};
-use std::os::unix::fs::FileExt;
+use std::io::{BufReader, Read};
 use std::path::{Path, PathBuf};
 
 use flate2::read::MultiGzDecoder;
+use loftee_kent::{FileSource, RandomAccess};
 
 use crate::Error;
 
@@ -31,7 +30,7 @@ pub struct FaiEntry {
 #[derive(Debug)]
 pub struct Fasta {
     path: PathBuf,
-    file: File,
+    file: Box<dyn RandomAccess>,
     names: Vec<String>,
     index: HashMap<String, FaiEntry>,
     /// `(compressed, uncompressed)` block starts for bgzip files, sorted.
@@ -42,9 +41,23 @@ impl Fasta {
     /// Opens `path` with `path.fai`, and `path.gzi` when the file is bgzip.
     pub fn open(path: impl AsRef<Path>) -> Result<Self, Error> {
         let path = path.as_ref().to_path_buf();
-        let file = File::open(&path).map_err(|e| Error::io(&path, e))?;
+        let file = FileSource::open(&path).map_err(|e| Error::io(&path, e))?;
         let fai_path = with_suffix(&path, ".fai");
         let fai = std::fs::read_to_string(&fai_path).map_err(|e| Error::io(&fai_path, e))?;
+        let gzi_path = with_suffix(&path, ".gzi");
+        let gzi = std::fs::read(&gzi_path).ok();
+        Self::open_source(Box::new(file), &fai, gzi.as_deref())
+    }
+
+    /// Opens a FASTA from any [`RandomAccess`] source, with the text of its
+    /// `.fai` and, for bgzip, the bytes of its `.gzi`.
+    pub fn open_source(
+        file: Box<dyn RandomAccess>,
+        fai: &str,
+        gzi_bytes: Option<&[u8]>,
+    ) -> Result<Self, Error> {
+        let path = PathBuf::from(file.name());
+        let fai_path = with_suffix(&path, ".fai");
         let mut names = Vec::new();
         let mut index = HashMap::new();
         for (n, line) in fai.lines().enumerate() {
@@ -67,8 +80,8 @@ impl Fasta {
         let compressed = file.read_exact_at(&mut magic, 0).is_ok() && magic == [0x1f, 0x8b];
         let gzi = if compressed {
             let gzi_path = with_suffix(&path, ".gzi");
-            let raw = std::fs::read(&gzi_path).map_err(|e| Error::io(&gzi_path, e))?;
-            Some(parse_gzi(&raw).ok_or_else(|| Error::format(&gzi_path, "bad .gzi index"))?)
+            let raw = gzi_bytes.ok_or_else(|| Error::format(&gzi_path, "missing .gzi index"))?;
+            Some(parse_gzi(raw).ok_or_else(|| Error::format(&gzi_path, "bad .gzi index"))?)
         } else {
             None
         };
@@ -84,6 +97,16 @@ impl Fasta {
     /// The sequence names, in `.fai` order.
     pub fn names(&self) -> &[String] {
         &self.names
+    }
+
+    /// Bytes read from the source so far.
+    pub fn bytes_read(&self) -> u64 {
+        self.file.bytes_read()
+    }
+
+    /// Distinct 1 MiB pages of the source read so far.
+    pub fn pages_touched(&self) -> u64 {
+        self.file.pages_touched()
     }
 
     /// The `.fai` entry of a sequence, by its exact name.
@@ -130,12 +153,11 @@ impl Fasta {
             Some(blocks) => {
                 let i = blocks.partition_point(|&(_, u)| u <= offset) - 1;
                 let (c_off, u_off) = blocks[i];
-                let mut f = self
-                    .file
-                    .try_clone()
-                    .map_err(|e| Error::io(&self.path, e))?;
-                f.seek(SeekFrom::Start(c_off))
-                    .map_err(|e| Error::io(&self.path, e))?;
+                // Positioned reads: no shared file offset, so threads can read at once.
+                let f = ReadAt {
+                    file: self.file.as_ref(),
+                    pos: c_off,
+                };
                 let mut gz = MultiGzDecoder::new(BufReader::new(f));
                 std::io::copy(&mut (&mut gz).take(offset - u_off), &mut std::io::sink())
                     .map_err(|e| Error::io(&self.path, e))?;
@@ -144,6 +166,41 @@ impl Fasta {
             }
         }
         Ok(buf)
+    }
+}
+
+/// A `Read` over a file from an offset, with `pread`: the file's own offset
+/// is never moved, so several readers can share one `File`.
+struct ReadAt<'a> {
+    file: &'a dyn RandomAccess,
+    pos: u64,
+}
+
+impl Read for ReadAt<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        // bgzip blocks are at most 64 kB compressed: read in 64 kB steps, and
+        // the last, shorter step at the end of the file.
+        let want = buf.len().min(1 << 16);
+        match self.file.read_exact_at(&mut buf[..want], self.pos) {
+            Ok(()) => {
+                self.pos += want as u64;
+                Ok(want)
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => {
+                let mut n = 0;
+                while n < want {
+                    match self.file.read_exact_at(&mut buf[n..n + 1], self.pos) {
+                        Ok(()) => {
+                            n += 1;
+                            self.pos += 1;
+                        }
+                        Err(_) => break,
+                    }
+                }
+                Ok(n)
+            }
+            Err(e) => Err(e),
+        }
     }
 }
 
@@ -170,6 +227,7 @@ fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs::File;
     use std::io::Write;
 
     #[test]

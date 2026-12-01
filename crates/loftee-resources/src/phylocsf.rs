@@ -14,7 +14,7 @@ use rusqlite::{Connection, OpenFlags};
 use crate::Error;
 
 /// The two scores LOFTEE uses, and the row's coordinates.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct PhyloCsfRow {
     /// Exon number in the table.
     pub exon: i64,
@@ -63,8 +63,7 @@ impl PhyloCsf {
                  strand, phase FROM phylocsf_summary ORDER BY rowid",
             )
             .map_err(|e| Error::format(path, e.to_string()))?;
-        let mut by_transcript: HashMap<String, Vec<PhyloCsfRow>> = HashMap::new();
-        let mut by_region = HashMap::new();
+        let mut table = PhyloCsf::default();
         let rows = stmt
             .query_map([], |r| {
                 Ok((
@@ -84,21 +83,44 @@ impl PhyloCsf {
             .map_err(|e| Error::format(path, e.to_string()))?;
         for row in rows {
             let (tx, row) = row.map_err(|e| Error::format(path, e.to_string()))?;
-            by_region
-                .entry((
-                    canonical(&row.chrom),
-                    row.start,
-                    row.stop,
-                    row.strand.clone(),
-                    row.phase,
-                ))
-                .or_insert((row.corresponding_orf_score, row.max_score));
-            by_transcript.entry(tx).or_default().push(row);
+            table.add(tx, row);
         }
-        Ok(PhyloCsf {
-            by_transcript,
-            by_region,
-        })
+        Ok(table)
+    }
+
+    /// A table from rows (transcript, row), in table order, as a pack stores it.
+    pub fn from_rows(rows: Vec<(String, PhyloCsfRow)>) -> Self {
+        let mut table = PhyloCsf::default();
+        for (tx, row) in rows {
+            table.add(tx, row);
+        }
+        table
+    }
+
+    /// Every row, in table order within each transcript, transcripts sorted.
+    pub fn all_rows(&self) -> Vec<(String, PhyloCsfRow)> {
+        let mut txs: Vec<&String> = self.by_transcript.keys().collect();
+        txs.sort();
+        txs.into_iter()
+            .flat_map(|tx| {
+                self.by_transcript[tx]
+                    .iter()
+                    .map(move |r| (tx.clone(), r.clone()))
+            })
+            .collect()
+    }
+
+    fn add(&mut self, tx: String, row: PhyloCsfRow) {
+        self.by_region
+            .entry((
+                canonical(&row.chrom),
+                row.start,
+                row.stop,
+                row.strand.clone(),
+                row.phase,
+            ))
+            .or_insert((row.corresponding_orf_score, row.max_score));
+        self.by_transcript.entry(tx).or_default().push(row);
     }
 
     /// The upstream lookup: `transcript` unversioned, `exon` the text of

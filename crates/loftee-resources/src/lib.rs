@@ -8,6 +8,8 @@
 //! Roadmap phase 2 (original files); phase 4 adds the packs.
 
 pub mod fasta;
+pub mod http;
+pub mod pack;
 pub mod phylocsf;
 
 use std::collections::HashMap;
@@ -17,7 +19,7 @@ use std::sync::Mutex;
 
 use loftee_core::contig::canonical;
 use loftee_core::{PhyloCsfScores, ResourceError, Resources};
-use loftee_kent::BigWig;
+use loftee_kent::{BigWig, SummarySource};
 
 pub use fasta::Fasta;
 pub use phylocsf::PhyloCsf;
@@ -247,13 +249,10 @@ impl Resources for FileResources {
         lo: i64,
         hi: i64,
     ) -> Result<Option<PhyloCsfScores>, ResourceError> {
-        Ok(self.phylocsf.as_ref().and_then(|t| {
-            t.by_coords(transcript, lo, hi).map(|r| PhyloCsfScores {
-                corresponding_orf_score: r.corresponding_orf_score,
-                max_score: r.max_score,
-                span: (r.start + 1, r.stop),
-            })
-        }))
+        Ok(self
+            .phylocsf
+            .as_ref()
+            .and_then(|t| t.by_coords(transcript, lo, hi).map(scores)))
     }
 
     fn phylocsf_by_region(
@@ -309,6 +308,15 @@ impl Resources for FileResources {
 
 /// `interval_gerp` results kept before the memo is cleared.
 const GERP_MEMO: usize = 1 << 21;
+
+/// The scores of a PhyloCSF row, as the rules take them.
+fn scores(r: &phylocsf::PhyloCsfRow) -> PhyloCsfScores {
+    PhyloCsfScores {
+        corresponding_orf_score: r.corresponding_orf_score,
+        max_score: r.max_score,
+        span: (r.start + 1, r.stop),
+    }
+}
 
 /// From a canonical contig name to a file's own name for it.
 #[derive(Debug, Default)]

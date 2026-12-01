@@ -6,7 +6,7 @@
 //! 0 or false; the rules do the same with the `Option`s here.
 
 /// A transcript, as `Bio::EnsEMBL::Transcript` gives it to LOFTEE.
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
 pub struct Transcript {
     /// Stable id without version (`ENST00000334151`).
     pub stable_id: String,

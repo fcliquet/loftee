@@ -26,8 +26,7 @@ Options:
   -h, --help     print this help
   -V, --version  print the version
 
-`pack` is not written yet (roadmap phase 4): see docs/ROADMAP.md.
-`loftee annotate --help` lists the options of annotate.
+`loftee annotate --help` and `loftee pack --help` list their options.
 ";
 
 /// Exit code and message of a command that returns nothing.
@@ -69,10 +68,8 @@ fn main() -> ExitCode {
                 ExitCode::from(2)
             }
         },
-        Some(command @ "pack") => {
-            eprintln!("loftee {command}: not implemented yet (see docs/ROADMAP.md)");
-            ExitCode::from(2)
-        }
+        Some("pack") => report(commands::pack_command(&args[1..])),
+        Some("fetch") => report(commands::fetch_command(&args[1..])),
         Some(other) => {
             eprintln!("loftee: unknown command '{other}'\n\n{USAGE}");
             ExitCode::from(2)
