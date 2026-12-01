@@ -32,7 +32,7 @@ consequences.
 
 ## Behaviour
 
-- **Reference**: LOFTEE v1, `grch38` branch (GRCh38). The `master` branch (GRCh37) is a later option. Pinned commits are in [docs/REFERENCE.md](docs/REFERENCE.md).
+- **Reference**: LOFTEE v1, `grch38` branch for GRCh38 and `master` for GRCh37 (`--assembly`, read off the resources by default). Splice predictions, on by default in `master`, are not implemented yet. Pinned commits are in [docs/REFERENCE.md](docs/REFERENCE.md).
 - **Defaults are the best version.** Upstream bugs are fixed, and filters that are silently off upstream actually work, starting with `ANC_ALLELE`.
   - `--compat` gives the plugin's exact output, and `--compat-<fix>` turns one fix off.
   - `loftee fixes` lists the fixes and their defaults.

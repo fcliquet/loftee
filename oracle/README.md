@@ -26,6 +26,16 @@ python3 oracle/make_panel.py resources/ensembl-112/Homo_sapiens.GRCh38.112.gff3.
 oracle/vep/run_oracle.sh deployed data/oracle/panel_chr21_22.vcf data/oracle/out resources/vep-cache-mini
 ```
 
+GRCh37 (LOFTEE `master` in the same image, at `/opt/loftee-master`; resources in `resources/grch37`, see [docs/RESOURCES.md](../docs/RESOURCES.md)):
+
+```bash
+python3 oracle/make_panel.py resources/grch37/ensembl-87/Homo_sapiens.GRCh37.87.gff3.gz resources/grch37/hs37d5.fa 21,22 20 1 basic > data/oracle37/panel37_chr21_22.vcf
+python3 oracle/resume_chunk.py cut data/oracle37/panel37_chr21_22.vcf 24300 data/oracle37/chunks/p37
+ls data/oracle37/chunks/p37_00?.vcf | xargs -P 8 -I{} oracle/vep/run_oracle_grch37.sh {} data/oracle37/chunks/out
+```
+
+`master` runs `tabix` once per GERP interval, so the GRCh37 oracle is about 10 times slower than the GRCh38 one: run it in pieces, in parallel. Ensembl 87 has no `Ensembl_canonical` tag, hence `basic` for the panel.
+
 Outputs go to `data/` (not in git). The VEP cache (`resources/vep-cache*/homo_sapiens/112_GRCh38`) is production's, copied from helix `references/ensembl-vep-data/`.
 
 ## Findings so far
@@ -44,5 +54,6 @@ Outputs go to `data/` (not in git). The VEP cache (`resources/vep-cache*/homo_sa
 - Introns under 15 bp (1–5 bp, reference gaps): VEP calls SNVs, 1-bp deletions and insertions inside them `coding_sequence_variant`, and calls the flanking exon bases splice_acceptor/donor with an EXON number, not an INTRON one. SMALL_INTRON only fires on longer deletions spanning the intron (frameshift with INTRON number).
 - T4 (chr21–22, 5,466,330 variants, 7,066,543 LoF rows): HC 6,587,690, LC 478,853; filters END_TRUNC 451,674, 5UTR_SPLICE 24,192, 3UTR_SPLICE 2,853, GC_TO_GT_DONOR 140, ANC_ALLELE 51; flags PHYLOCSF_WEAK 576,755, SINGLE_EXON 136,127, NO_EXON_NUMBER 36,852, PHYLOCSF_UNLIKELY_ORF 21,377, NAGNAG_SITE 9,930, NON_CAN_SPLICE 2,890. It reaches no branch T2 had not.
 - VEP `--hgvs` (production) leaves indels' CDS coordinates 3′-shifted when the plugin runs, so PERCENTILE differs from a run without it (662 rows in 36 production families). `VEP_EXTRA=--hgvs TAG=hgvs vep/run_oracle.sh ...` runs the oracle that way.
+- GRCh37 panel chr21/22 (`master`, 194,155 variants, 418,272 LoF rows, ~3 h in 8 pieces): HC 395,511, LC 22,761; filters END_TRUNC 21,653, 5UTR_SPLICE 820, 3UTR_SPLICE 281, GC_TO_GT_DONOR 7; flags SINGLE_EXON 9,813, NO_EXON_NUMBER 2,124, NAGNAG_SITE 813, PHYLOCSF_UNLIKELY_ORF 562, NON_CAN_SPLICE 237, PHYLOCSF_WEAK 99; PHYLOCSF_TOO_SHORT (in info) 167,134, 95 transcripts: 45 of them absent from `phylocsf_data`, others numbered past the table's last exon.
 - Mode B (fastVEP v0.6.2 + loftee against VEP 115 + LOFTEE): on 13 M LoF entries of T2+T4 and 4,102 of 36 production families, no difference where the two annotators give LOFTEE the same inputs. The rest: start/stop-codon indels where fastVEP follows VEP 116's rules, transcripts missing from VEP's cache, and two transcripts on an unplaced contig fastVEP cannot read (docs/ROADMAP.md, phase 3).
 - VEP's 112 cache lacks 22 of the 2,030 GENCODE-basic coding transcripts of chr21–22 that the Ensembl 112 GFF3 has: readthroughs (PRR5-ARHGAP8, IFNAR2-IL10RB, CFAP298-TCP10L...), novel proteins, gene/pseudogene loci (CYP2D7, GSTT2, FAM246C). `--gencode_basic` also drops the 748 non-basic ones, as in production.

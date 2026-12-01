@@ -41,6 +41,13 @@ pub trait Resources {
     /// `get_interval_gerp(chrom, a, b)`: 0 when there is no data.
     fn interval_gerp(&self, chrom: &str, a: i64, b: i64) -> Result<f64, ResourceError>;
 
+    /// `get_exon_gerp(transcript, exon_num)` of `master` (GRCh37): the
+    /// `gerp_exons` row of an unversioned transcript and 1-based exon index,
+    /// `None` without one.
+    fn exon_gerp(&self, _transcript: &str, _exon_num: i64) -> Result<Option<f64>, ResourceError> {
+        Ok(None)
+    }
+
     /// The exact base-level GERP sum (`gerp-exact`), 0 without data.
     fn interval_gerp_exact(&self, chrom: &str, a: i64, b: i64) -> Result<f64, ResourceError>;
 

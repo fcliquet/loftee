@@ -7,7 +7,7 @@ use std::collections::HashMap;
 
 use loftee_core::annotation::Separator;
 use loftee_core::{
-    annotate, Fix, FixSet, Params, PhyloCsfScores, RecordState, ResourceError, Resources,
+    annotate, Assembly, Fix, FixSet, Params, PhyloCsfScores, RecordState, ResourceError, Resources,
     Transcript, TvAllele, VariationFeature,
 };
 
@@ -18,6 +18,8 @@ struct Fake {
     per_base: f64,
     phylocsf: HashMap<(String, String), (f64, f64)>,
     ancestor: HashMap<i64, char>,
+    /// GRCh37 `gerp_exons`: (transcript, exon index + 1) → GERP.
+    exon_gerp: HashMap<(String, i64), f64>,
 }
 
 impl Fake {
@@ -38,6 +40,7 @@ impl Fake {
             per_base: -1.0,
             phylocsf,
             ancestor: HashMap::from([(30, 'a')]),
+            exon_gerp: HashMap::new(),
         }
     }
 }
@@ -57,6 +60,9 @@ impl Resources for Fake {
     }
     fn interval_gerp_exact(&self, chrom: &str, a: i64, b: i64) -> Result<f64, ResourceError> {
         self.interval_gerp(chrom, a, b)
+    }
+    fn exon_gerp(&self, tx: &str, exon_num: i64) -> Result<Option<f64>, ResourceError> {
+        Ok(self.exon_gerp.get(&(tx.to_string(), exon_num)).copied())
     }
     fn phylocsf(&self, tx: &str, exon: &str) -> Result<Option<PhyloCsfScores>, ResourceError> {
         Ok(self
@@ -528,4 +534,62 @@ fn vep_hgvs_shift_moves_percentile_only() {
     // without --hgvs there is no shift
     let plain = run(&tp(), &vf, &t, &res, compat());
     assert_eq!(plain, unshifted);
+}
+
+/// GRCh37 (`master`) on TP, stop at 30: the variant's exon (30-40) and the
+/// last one (121-150) from the per-base GERP, 11 and 30 bases at 2 each;
+/// the whole exon 2 from `gerp_exons`.
+fn master(fixes: FixSet, exon2: Option<f64>, skip_lof_info: bool) -> [String; 4] {
+    let t = tva("stop_gained", "T", Some("1/3"), None, Some(10));
+    let mut res = Fake::new();
+    res.ancestor.clear();
+    res.per_base = 2.0;
+    if let Some(g) = exon2 {
+        res.exon_gerp.insert(("TP".into(), 2), g);
+    }
+    let params = Params {
+        fixes,
+        skip_lof_info,
+        ..Params::for_assembly(Assembly::Grch37)
+    };
+    run_with(
+        &tp(),
+        &snv(30, "G/T"),
+        &t,
+        &res,
+        params,
+        &mut RecordState::default(),
+    )
+}
+
+#[test]
+fn grch37_end_trunc_at_180_with_gerp_exons() {
+    // 22 + 50 + 60 = 132 <= 180; PERCENTILE after BP_DIST
+    let out = master(compat(), Some(50.0), false);
+    assert_eq!(out[1], "END_TRUNC");
+    assert_eq!(
+        out[3],
+        "GERP_DIST:132,BP_DIST:68,PERCENTILE:0.125,DIST_FROM_LAST_EXON:39,50_BP_RULE:FAIL,ANN_ORF:-5.5,MAX_ORF:3.25"
+    );
+    // 22 + 100 + 60 = 182 > 180
+    let out = master(compat(), Some(100.0), false);
+    assert_eq!(out[0], "HC");
+    assert!(out[3].starts_with("GERP_DIST:182,"), "{}", out[3]);
+}
+
+#[test]
+fn grch37_exon_missing_from_gerp_exons() {
+    // upstream: undef, so 0; the fix sums the exon (30 bases at 2)
+    let out = master(compat(), None, false);
+    assert!(out[3].starts_with("GERP_DIST:82,"), "{}", out[3]);
+    let out = master(only(Fix::GerpExonsMissing), None, false);
+    assert!(out[3].starts_with("GERP_DIST:142,"), "{}", out[3]);
+}
+
+#[test]
+fn skip_lof_info_drops_the_info_only() {
+    let out = master(compat(), Some(50.0), true);
+    assert_eq!(out[0], "LC");
+    assert_eq!(out[1], "END_TRUNC");
+    assert_eq!(out[3], "");
 }

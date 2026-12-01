@@ -32,7 +32,7 @@ Positions LOFTEE can query, given a set of protein-coding transcripts:
 
   Expected size: on the order of 100–300 MB instead of 12 GB, to measure.
 - **Shortcut to consider**: whole-exon terms depend only on (transcript, exon). Precomputing them per exon with the real library leaves only the two partial intervals per variant to compute.
-- **GRCh37**: per-base GERP from a tabix TSV (exact sums, intervals swapped when reversed), plus per-exon sums from `gerp_exons`. The pack is a plain per-base float array over exons, plus the exon table.
+- **GRCh37** (`--gerp-file`): `GERP_scores.final.sorted.txt.gz`, **11 GB**, one line per base (`chrom pos GERP`, names `1`…`22`, `X`, `Y`), bgzip with a VCF-format tabix index. Read in-process from the index's linear offsets: exact sums, intervals swapped when reversed. Whole exons come from the `gerp_exons` table of `phylocsf_gerp.sql` (1,196,256 rows, each the exon's per-base sum). Packs are GRCh38-only for now.
 
 ## Ancestral allele
 
@@ -49,7 +49,7 @@ Positions LOFTEE can query, given a set of protein-coding transcripts:
   - Transcripts absent from this table (newer than its GENCODE release) give `PHYLOCSF_TOO_SHORT`: 419 of 2,999 coding LoF rows in our production sample.
   - Exon *numbers* are matched, so a transcript whose exon structure changed between releases gets the wrong exon's score. That is upstream behaviour too, so reproduce it; it is worth a warning in `--explain`.
 - **Plan**: pack as a sorted (transcript, exon) → (f64, f64) table, ~12 MB raw. Doubles are kept so the output strings match what Perl prints from SQLite.
-- **GRCh37**: `phylocsf_gerp.sql`, table `phylocsf_data`, column `exon_number`, plus `gerp_exons`.
+- **GRCh37**: `phylocsf_gerp.sql`, **416 MB**, table `phylocsf_data` (630,428 rows, 88,608 transcripts; `chromosome_name`, `start_coordinate`, `end_coordinate`, `exon_number`, `genomic_strand`, `genomic_phase`; both coordinates 0-based, unlike `phylocsf_summary`'s inclusive 1-based stop, so loftee adds one to the end), plus `gerp_exons`. Opened read-only and immutable, since SMB shares refuse SQLite's locks.
 
 ## Reference sequence
 

@@ -97,9 +97,13 @@ Roadmap for loftee, written 2026-11-30 before any code. Each phase ends at a gat
 
 ## Phase 5: GRCh37 profile
 
-- [ ] `master` rules: tabix per-base GERP, `gerp_exons`, cutoff +180, `phylocsf_data`
-- [ ] Resources: `GERP_scores.final.sorted.txt.gz` (+tbi), `phylocsf_gerp.sql`, GRCh37 `human_ancestor.fa.gz`
-- [ ] Oracle on GRCh37 (VEP with a GRCh37 cache; upstream only tested cache ≤ 85)
+- [x] `master` rules (`--assembly GRCh37`, read off the resources by default): tabix per-base GERP, `gerp_exons` for whole exons, cutoff +180 always applied, PERCENTILE after GERP_DIST, `phylocsf_data`, `skip_lof_info`; fix `gerp-exons-missing` (55 Ensembl 87 coding transcripts have no `gerp_exons` rows) (2026-12-01)
+- [x] Resources: `GERP_scores.final.sorted.txt.gz` (+tbi, read in-process from the linear index), `phylocsf_gerp.sql` (read-only, immutable), GRCh37 `human_ancestor.fa.gz`, `hs37d5.fa`, Ensembl 87 GFF3 and GTF (its `pseudogene`-typed transcripts renamed for fastVEP's parser) (2026-12-01)
+- [x] Oracle on GRCh37: VEP 115, cache 112_GRCh37 (GENCODE 19), LOFTEE `master` c7a87df with `run_splice_predictions:0`, htslib 1.9 `tabix` (1.24 drops the first base of each GERP query on this index) (2026-12-01)
+- [x] ANC_ALLELE targets (825 SNVs genome-wide): Mode A 4,043 of 4,043 entries equal in compat, replay 831 of 831; defaults change one entry (`phylocsf-flag`) (2026-12-01)
+- [x] Panel chr21–22 (24 transcripts, 194,155 variants, 418,272 LoF rows): replay 418,272 of 418,272 equal (0 of 19,225 intron motifs differ); Mode A 1,217,345 of 1,217,345 entries equal in compat; canary: cutoff 181 flips 72 rows to END_TRUNC, 179 flips 21 back (the `<= 180` boundary is exercised), `min_intron_size` 80 adds SMALL_INTRON to 246 rows (the panel's shortest intron is 52 bp, so 15→16 cannot bite). Defaults: 167,134 entries move PHYLOCSF_TOO_SHORT to the flags (`phylocsf-flag`); `phylocsf-exon-match` gives scores to 2,835 of them (97 become PHYLOCSF_UNLIKELY_ORF); no LoF or filter changes. Fixtures: `modeA37_panel_every50` (3,884 records), `modeA37_anc_targets`, golden `anc37_targets` (2026-12-01)
+- Found on the panel: `phylocsf_data`'s `end_coordinate` is 0-based (all 630,428 rows are the GTF CDS minus one at both ends), unlike `phylocsf_summary`; read plus one, or `phylocsf-exon-match` finds no row by coordinates.
+- Note: the GRCh37 copy on Maestro lacks `NO_EXON_NUMBER` (5de737f, docs/REFERENCE.md); loftee follows `master` HEAD, as the oracle does.
 - [ ] Note: `master` turns splice predictions **on** by default, so full GRCh37 equality needs phase 6. Until then, compare with `run_splice_predictions:0`.
 
 ## Phase 6: splice predictions (OS, optional)

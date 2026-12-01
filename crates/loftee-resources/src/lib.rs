@@ -8,6 +8,8 @@
 //! Roadmap phase 2 (original files); phase 4 adds the packs.
 
 pub mod fasta;
+pub mod gerp_exons;
+pub mod gerp_tabix;
 pub mod http;
 pub mod pack;
 pub mod phylocsf;
@@ -18,10 +20,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use loftee_core::contig::canonical;
-use loftee_core::{PhyloCsfScores, ResourceError, Resources};
+use loftee_core::{Assembly, PhyloCsfScores, ResourceError, Resources};
 use loftee_kent::{BigWig, SummarySource};
 
 pub use fasta::Fasta;
+pub use gerp_exons::GerpExons;
+pub use gerp_tabix::GerpTabix;
 pub use phylocsf::PhyloCsf;
 
 /// An error reading a resource file.
@@ -68,7 +72,10 @@ impl From<loftee_kent::Error> for Error {
 pub struct ResourcePaths {
     /// GERP bigWig (`gerp_conservation_scores.homo_sapiens.GRCh38.bw`).
     pub gerp_bigwig: Option<PathBuf>,
-    /// PhyloCSF SQLite (`loftee.sql`).
+    /// GRCh37: per-base GERP, tabix (`GERP_scores.final.sorted.txt.gz`).
+    pub gerp_tabix: Option<PathBuf>,
+    /// PhyloCSF SQLite (`loftee.sql`; GRCh37 `phylocsf_gerp.sql`, which
+    /// also holds `gerp_exons`).
     pub conservation: Option<PathBuf>,
     /// Ancestor FASTA (`human_ancestor.fa.gz`, with `.fai` and `.gzi`).
     pub human_ancestor: Option<PathBuf>,
@@ -80,19 +87,28 @@ impl ResourcePaths {
     /// The usual file names inside one directory, each kept only if present.
     pub fn in_dir(dir: impl AsRef<Path>) -> Self {
         let dir = dir.as_ref();
-        let found = |name: &str| Some(dir.join(name)).filter(|p| p.exists());
+        let found = |names: &[&str]| names.iter().map(|n| dir.join(n)).find(|p| p.exists());
         ResourcePaths {
-            gerp_bigwig: found("gerp_conservation_scores.homo_sapiens.GRCh38.bw"),
-            conservation: found("loftee.sql"),
-            human_ancestor: found("human_ancestor.fa.gz"),
-            reference: found("GRCh38.fasta"),
+            gerp_bigwig: found(&["gerp_conservation_scores.homo_sapiens.GRCh38.bw"]),
+            gerp_tabix: found(&["GERP_scores.final.sorted.txt.gz"]),
+            conservation: found(&["loftee.sql", "phylocsf_gerp.sql"]),
+            human_ancestor: found(&["human_ancestor.fa.gz"]),
+            reference: found(&["GRCh38.fasta", "hs37d5.fa"]),
         }
     }
 }
 
+/// A GERP file: the GRCh38 bigWig or the GRCh37 per-base tabix file.
+enum Gerp {
+    BigWig(BigWig),
+    Tabix(GerpTabix),
+}
+
 /// The original files, opened.
 pub struct FileResources {
-    gerp: Option<(BigWig, NameMap)>,
+    gerp: Option<(Gerp, NameMap)>,
+    /// GRCh37: `gerp_exons` of the conservation file.
+    gerp_exons: Option<GerpExons>,
     /// `interval_gerp` results: whole-exon terms repeat for every variant
     /// upstream of the exon.
     gerp_memo: Mutex<HashMap<(String, i64, i64), f64>>,
@@ -106,13 +122,24 @@ pub struct FileResources {
 impl FileResources {
     /// Opens every file given.
     pub fn open(paths: &ResourcePaths) -> Result<Self, Error> {
-        let gerp = match &paths.gerp_bigwig {
-            Some(p) => {
+        let gerp = match (&paths.gerp_bigwig, &paths.gerp_tabix) {
+            (Some(_), Some(_)) => {
+                return Err(Error::Format(
+                    paths.gerp_tabix.clone().unwrap(),
+                    "two GERP files: the GRCh38 bigWig or the GRCh37 tabix file, not both".into(),
+                ))
+            }
+            (Some(p), None) => {
                 let bw = BigWig::open(p)?;
                 let names = NameMap::new(bw.chrom_names());
-                Some((bw, names))
+                Some((Gerp::BigWig(bw), names))
             }
-            None => None,
+            (None, Some(p)) => {
+                let t = GerpTabix::open(p)?;
+                let names = NameMap::new(t.names());
+                Some((Gerp::Tabix(t), names))
+            }
+            (None, None) => None,
         };
         let phylocsf = paths
             .conservation
@@ -126,8 +153,13 @@ impl FileResources {
         };
         let ancestor = paths.human_ancestor.as_ref().map(open_fasta).transpose()?;
         let reference = paths.reference.as_ref().map(open_fasta).transpose()?;
+        let gerp_exons = match (&phylocsf, &paths.conservation) {
+            (Some(t), Some(p)) if t.kind == phylocsf::TableKind::Data => GerpExons::open(p)?,
+            _ => None,
+        };
         Ok(FileResources {
             gerp,
+            gerp_exons,
             gerp_memo: Mutex::new(HashMap::new()),
             gerp_exact_memo: Mutex::new(HashMap::new()),
             phylocsf,
@@ -154,7 +186,7 @@ impl FileResources {
         if let Some((fa, _)) = &self.ancestor {
             out.push(fasta("ancestor FASTA", fa));
         }
-        if let Some((bw, _)) = &self.gerp {
+        if let Some((Gerp::BigWig(bw), _)) = &self.gerp {
             out.push((
                 "GERP bigWig".to_string(),
                 bw.chrom_names()
@@ -168,6 +200,43 @@ impl FileResources {
     /// The PhyloCSF table, if one was given.
     pub fn phylocsf_table(&self) -> Option<&PhyloCsf> {
         self.phylocsf.as_ref()
+    }
+
+    /// The LOFTEE the files are for: the GRCh38 bigWig and `phylocsf_summary`
+    /// are the `grch38` branch's, the tabix GERP file and `phylocsf_data`
+    /// `master`'s (GRCh37). `None` without either; an error if they disagree.
+    pub fn assembly(&self) -> Result<Option<Assembly>, String> {
+        let gerp = self.gerp.as_ref().map(|(g, _)| match g {
+            Gerp::BigWig(_) => Assembly::Grch38,
+            Gerp::Tabix(_) => Assembly::Grch37,
+        });
+        let table = self.phylocsf.as_ref().map(|t| match t.kind {
+            phylocsf::TableKind::Summary => Assembly::Grch38,
+            phylocsf::TableKind::Data => Assembly::Grch37,
+        });
+        match (gerp, table) {
+            (Some(a), Some(b)) if a != b => Err(format!(
+                "the GERP file is LOFTEE's {} one, the PhyloCSF table its {} one",
+                a.name(),
+                b.name()
+            )),
+            (a, b) => Ok(a.or(b)),
+        }
+    }
+}
+
+impl Gerp {
+    fn interval(&self, name: &str, a: i64, b: i64, exact: bool) -> Result<f64, String> {
+        match self {
+            Gerp::BigWig(bw) if exact => {
+                bw.exact_interval_sum(name, a, b).map_err(|e| e.to_string())
+            }
+            Gerp::BigWig(bw) => bw
+                .loftee_interval_gerp(name, a, b)
+                .map_err(|e| e.to_string()),
+            // already exact
+            Gerp::Tabix(t) => t.interval_sum(name, a, b).map_err(|e| e.to_string()),
+        }
     }
 }
 
@@ -185,7 +254,7 @@ impl Resources for FileResources {
     }
 
     fn interval_gerp(&self, chrom: &str, a: i64, b: i64) -> Result<f64, ResourceError> {
-        let Some((bw, names)) = &self.gerp else {
+        let Some((gerp, names)) = &self.gerp else {
             return Ok(0.0);
         };
         let Some(name) = names.get(chrom) else {
@@ -195,9 +264,7 @@ impl Resources for FileResources {
         if let Some(v) = self.gerp_memo.lock().unwrap().get(&key) {
             return Ok(*v);
         }
-        let v = bw
-            .loftee_interval_gerp(name, a, b)
-            .map_err(|e| ResourceError(e.to_string()))?;
+        let v = gerp.interval(name, a, b, false).map_err(ResourceError)?;
         let mut memo = self.gerp_memo.lock().unwrap();
         if memo.len() >= GERP_MEMO {
             memo.clear();
@@ -207,7 +274,7 @@ impl Resources for FileResources {
     }
 
     fn interval_gerp_exact(&self, chrom: &str, a: i64, b: i64) -> Result<f64, ResourceError> {
-        let Some((bw, names)) = &self.gerp else {
+        let Some((gerp, names)) = &self.gerp else {
             return Ok(0.0);
         };
         let Some(name) = names.get(chrom) else {
@@ -217,15 +284,20 @@ impl Resources for FileResources {
         if let Some(v) = self.gerp_exact_memo.lock().unwrap().get(&key) {
             return Ok(*v);
         }
-        let v = bw
-            .exact_interval_sum(name, a, b)
-            .map_err(|e| ResourceError(e.to_string()))?;
+        let v = gerp.interval(name, a, b, true).map_err(ResourceError)?;
         let mut memo = self.gerp_exact_memo.lock().unwrap();
         if memo.len() >= GERP_MEMO {
             memo.clear();
         }
         memo.insert(key, v);
         Ok(v)
+    }
+
+    fn exon_gerp(&self, transcript: &str, exon_num: i64) -> Result<Option<f64>, ResourceError> {
+        Ok(self
+            .gerp_exons
+            .as_ref()
+            .and_then(|t| t.get(transcript, exon_num)))
     }
 
     fn phylocsf(

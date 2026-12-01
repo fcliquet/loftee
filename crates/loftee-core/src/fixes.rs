@@ -33,11 +33,14 @@ pub enum Fix {
     PercentileUnshifted,
     /// GERP_DIST as exact base-level sums, not kent's zoom approximation.
     GerpExact,
+    /// GRCh37: a whole exon without a `gerp_exons` row summed from the
+    /// per-base file, not counted as 0.
+    GerpExonsMissing,
 }
 
 impl Fix {
     /// Every fix, in the order they are listed and written.
-    pub const ALL: [Fix; 11] = [
+    pub const ALL: [Fix; 12] = [
         Fix::AncAllele,
         Fix::AncMultiallelic,
         Fix::MissingResources,
@@ -49,6 +52,7 @@ impl Fix {
         Fix::Options,
         Fix::PercentileUnshifted,
         Fix::GerpExact,
+        Fix::GerpExonsMissing,
     ];
 
     /// The short name used on the command line and in the output header.
@@ -65,6 +69,7 @@ impl Fix {
             Fix::Options => "options",
             Fix::PercentileUnshifted => "percentile-unshifted",
             Fix::GerpExact => "gerp-exact",
+            Fix::GerpExonsMissing => "gerp-exons-missing",
         }
     }
 
@@ -84,6 +89,9 @@ impl Fix {
                 "PERCENTILE at the indel's own position (VEP --hgvs shifts it)"
             }
             Fix::GerpExact => "GERP_DIST from exact base-level sums, not zoom levels",
+            Fix::GerpExonsMissing => {
+                "GRCh37: whole exons missing from gerp_exons summed from the GERP file, not 0"
+            }
         }
     }
 

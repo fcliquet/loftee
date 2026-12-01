@@ -36,8 +36,8 @@ pub struct ReplayOptions {
     pub show: usize,
     /// `min_intron_size` (canary: change it and the replay must fail).
     pub min_intron_size: i64,
-    /// `gerp_end_trunc_cutoff` (canary likewise).
-    pub gerp_end_trunc_cutoff: f64,
+    /// `gerp_end_trunc_cutoff` (canary likewise); `None`: the assembly's.
+    pub gerp_end_trunc_cutoff: Option<f64>,
 }
 
 /// A gzipped TSV: column index by name, then the rows.
@@ -115,11 +115,15 @@ fn parse_transcript(cols: &HashMap<String, usize>, r: &[String]) -> Transcript {
 pub fn run(opts: &ReplayOptions) -> Result<bool, String> {
     let res =
         FileResources::open(&ResourcePaths::in_dir(&opts.resources)).map_err(|e| e.to_string())?;
+    // the resources tell which LOFTEE made the golden files
+    let base = Params::for_assembly(res.assembly()?.unwrap_or_default());
     let params = Params {
         fixes: opts.fixes.clone(),
         min_intron_size: opts.min_intron_size,
-        gerp_end_trunc_cutoff: opts.gerp_end_trunc_cutoff,
-        ..Params::default()
+        gerp_end_trunc_cutoff: opts
+            .gerp_end_trunc_cutoff
+            .unwrap_or(base.gerp_end_trunc_cutoff),
+        ..base
     };
     let mut all_ok = true;
     for prefix in &opts.prefixes {

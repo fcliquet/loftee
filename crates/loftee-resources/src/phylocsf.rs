@@ -1,9 +1,15 @@
-//! The PhyloCSF table of `loftee.sql` (SQLite, table `phylocsf_summary`).
+//! The PhyloCSF table of `loftee.sql` (SQLite, table `phylocsf_summary`), or
+//! of `phylocsf_gerp.sql` for GRCh37 (table `phylocsf_data`).
 //!
 //! Upstream runs `SELECT * FROM phylocsf_summary WHERE transcript = ? AND
 //! exon = ?` with the unversioned transcript and the exon *number* as VEP
-//! writes it (`LoF.pm:547-561`). The table is small (719,709 rows), so it is
-//! read once into memory.
+//! writes it (`LoF.pm:547-561`); `master` runs the same on `phylocsf_data`
+//! with `exon_number`. Both tables use `chr` names, `+`/`-` and the GTF
+//! phase, and a 0-based start; `phylocsf_summary`'s stop is the last base
+//! (1-based), `phylocsf_data`'s is 0-based too (all 630,428 rows are the
+//! Ensembl 87 GTF's CDS shifted by one), so it is read plus one: rows hold
+//! `phylocsf_summary`'s convention. The tables are small (719,709 and
+//! 630,428 rows), so they are read once into memory.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -37,9 +43,65 @@ pub struct PhyloCsfRow {
 /// `(canonical chrom, start, stop, strand, phase)` of a table row.
 type RegionKey = (String, i64, i64, String, i64);
 
-/// `phylocsf_summary`, by transcript.
+/// Which LOFTEE's table a file holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TableKind {
+    /// `phylocsf_summary` of `loftee.sql` (the `grch38` branch).
+    #[default]
+    Summary,
+    /// `phylocsf_data` of `phylocsf_gerp.sql` (`master`, GRCh37).
+    Data,
+}
+
+/// The PhyloCSF table of a SQLite file: `phylocsf_summary` if there, else
+/// `phylocsf_data`.
+pub fn table_kind(conn: &Connection) -> Result<TableKind, String> {
+    let has = |name: &str| -> Result<bool, String> {
+        conn.query_row(
+            "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?1",
+            [name],
+            |r| r.get::<_, i64>(0),
+        )
+        .map(|n| n > 0)
+        .map_err(|e| e.to_string())
+    };
+    if has("phylocsf_summary")? {
+        Ok(TableKind::Summary)
+    } else if has("phylocsf_data")? {
+        Ok(TableKind::Data)
+    } else {
+        Err("no phylocsf_summary or phylocsf_data table".into())
+    }
+}
+
+/// Opens a SQLite file read-only, without locking (shares mounted by
+/// SMB/CIFS refuse SQLite's locks).
+pub fn open_sqlite(path: &Path) -> Result<Connection, Error> {
+    if !path.exists() {
+        return Err(Error::io(
+            path,
+            std::io::Error::from(std::io::ErrorKind::NotFound),
+        ));
+    }
+    let escaped = path
+        .display()
+        .to_string()
+        .replace('%', "%25")
+        .replace('?', "%3f")
+        .replace('#', "%23");
+    let uri = format!("file:{escaped}?immutable=1");
+    Connection::open_with_flags(
+        uri,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI,
+    )
+    .map_err(|e| Error::format(path, e.to_string()))
+}
+
+/// `phylocsf_summary` or `phylocsf_data`, by transcript.
 #[derive(Debug, Default)]
 pub struct PhyloCsf {
+    /// The table read.
+    pub kind: TableKind,
     by_transcript: HashMap<String, Vec<PhyloCsfRow>>,
     /// `(canonical chrom, start, stop, strand, phase)` → first row's scores.
     by_region: HashMap<RegionKey, (f64, f64)>,
@@ -49,21 +111,28 @@ impl PhyloCsf {
     /// Reads the whole table.
     pub fn open(path: impl AsRef<Path>) -> Result<Self, Error> {
         let path = path.as_ref();
-        if !path.exists() {
-            return Err(Error::io(
-                path,
-                std::io::Error::from(std::io::ErrorKind::NotFound),
-            ));
-        }
-        let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
-            .map_err(|e| Error::format(path, e.to_string()))?;
-        let mut stmt = conn
-            .prepare(
+        let conn = open_sqlite(path)?;
+        let kind = table_kind(&conn).map_err(|e| Error::format(path, e))?;
+        let query = match kind {
+            TableKind::Summary => {
                 "SELECT transcript, exon, chrom, start, stop, corresponding_orf_score, max_score, \
-                 strand, phase FROM phylocsf_summary ORDER BY rowid",
-            )
+                 strand, phase FROM phylocsf_summary ORDER BY rowid"
+            }
+            TableKind::Data => {
+                "SELECT transcript, exon_number, chromosome_name, start_coordinate, \
+                 end_coordinate, corresponding_orf_score, max_score, genomic_strand, \
+                 genomic_phase FROM phylocsf_data ORDER BY rowid"
+            }
+        };
+        let mut stmt = conn
+            .prepare(query)
             .map_err(|e| Error::format(path, e.to_string()))?;
-        let mut table = PhyloCsf::default();
+        let mut table = PhyloCsf {
+            kind,
+            ..PhyloCsf::default()
+        };
+        // `phylocsf_data`'s end is 0-based: plus one gives the last base
+        let stop_shift = i64::from(kind == TableKind::Data);
         let rows = stmt
             .query_map([], |r| {
                 Ok((
@@ -72,7 +141,7 @@ impl PhyloCsf {
                         exon: r.get(1)?,
                         chrom: r.get(2)?,
                         start: r.get(3)?,
-                        stop: r.get(4)?,
+                        stop: r.get::<_, i64>(4)? + stop_shift,
                         corresponding_orf_score: r.get(5)?,
                         max_score: r.get(6)?,
                         strand: r.get(7)?,

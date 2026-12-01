@@ -66,3 +66,70 @@ fn compat_reproduces_the_plugin() {
     }
     std::fs::remove_dir_all(&tmp).unwrap();
 }
+
+/// GRCh37 (`master`): every 50th record of the GRCh37 chr21-22 panel, and
+/// the 825 GRCh37 ANC_ALLELE targets, through VEP 115 (cache 112_GRCh37) +
+/// LOFTEE master, reproduced in compat mode from `resources/grch37` and the
+/// Ensembl 87 GFF3. Skipped without them.
+#[test]
+fn grch37_compat_reproduces_master() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let res = std::env::var_os("LOFTEE_RESOURCES")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root.join("resources"))
+        .join("grch37");
+    let gff3 = res.join("ensembl-87/Homo_sapiens.GRCh37.87.gff3.gz");
+    let gtf = res.join("ensembl-87/Homo_sapiens.GRCh37.87.gtf.gz");
+    if !gff3.exists() || !res.join("GERP_scores.final.sorted.txt.gz").exists() {
+        eprintln!("skipped: no GRCh37 resources in {}", res.display());
+        return;
+    }
+    let bin = env!("CARGO_BIN_EXE_loftee");
+    let tmp = std::env::temp_dir().join(format!("loftee-mode-a37-{}", std::process::id()));
+    std::fs::create_dir_all(&tmp).unwrap();
+    for name in ["modeA37_panel_every50", "modeA37_anc_targets"] {
+        let vep = root.join(format!("oracle/golden/{name}.vep.vcf.gz"));
+        let stripped = tmp.join(format!("{name}.stripped.vcf"));
+        let ours = tmp.join(format!("{name}.loftee.vcf"));
+        let ok = Command::new(bin)
+            .args(["strip", "-i"])
+            .arg(&vep)
+            .arg("-o")
+            .arg(&stripped)
+            .status()
+            .unwrap();
+        assert!(ok.success(), "strip {name}");
+        let out = Command::new(bin)
+            .args(["annotate", "--compat", "--gff3"])
+            .arg(&gff3)
+            .arg("--gtf")
+            .arg(&gtf)
+            .arg("--resources")
+            .arg(&res)
+            .arg("-i")
+            .arg(&stripped)
+            .arg("-o")
+            .arg(&ours)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "annotate {name}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let header = std::fs::read_to_string(&ours).unwrap();
+        assert!(
+            header.contains("assembly=\"GRCh37\""),
+            "assembly not read off the files"
+        );
+        let out = Command::new(bin)
+            .arg("compare")
+            .arg(&vep)
+            .arg(&ours)
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert!(out.status.success(), "{name}: {text}");
+    }
+    std::fs::remove_dir_all(&tmp).unwrap();
+}

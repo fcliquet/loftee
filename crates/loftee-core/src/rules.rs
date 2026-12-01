@@ -33,6 +33,45 @@ pub struct Params {
     pub vep_hgvs: bool,
     /// The fixes in force.
     pub fixes: FixSet,
+    /// Which LOFTEE: the `grch38` branch or `master` (GRCh37).
+    pub assembly: Assembly,
+    /// `skip_lof_info` (`master` only upstream): no `LoF_info`.
+    pub skip_lof_info: bool,
+}
+
+/// The two LOFTEE code lines. `grch38` reads GERP from a bigWig and
+/// PhyloCSF from `phylocsf_summary`; `master` (GRCh37) reads GERP per base
+/// from a tabix file and per exon from the `gerp_exons` table, PhyloCSF from
+/// `phylocsf_data`, always applies the GERP END_TRUNC with a cutoff of 180,
+/// and writes PERCENTILE after GERP_DIST and BP_DIST.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Assembly {
+    /// The `grch38` branch.
+    #[default]
+    Grch38,
+    /// `master`, for GRCh37.
+    Grch37,
+}
+
+impl Assembly {
+    /// `GRCh38` / `GRCh37`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Assembly::Grch38 => "GRCh38",
+            Assembly::Grch37 => "GRCh37",
+        }
+    }
+}
+
+impl std::str::FromStr for Assembly {
+    type Err = String;
+    fn from_str(s: &str) -> Result<Self, String> {
+        match s.to_ascii_lowercase().as_str() {
+            "grch38" | "hg38" => Ok(Assembly::Grch38),
+            "grch37" | "hg19" | "b37" => Ok(Assembly::Grch37),
+            _ => Err(format!("assembly: GRCh38 or GRCh37, not {s}")),
+        }
+    }
 }
 
 impl Default for Params {
@@ -47,6 +86,25 @@ impl Default for Params {
             apply_all: false,
             vep_hgvs: false,
             fixes: FixSet::defaults(),
+            assembly: Assembly::Grch38,
+            skip_lof_info: false,
+        }
+    }
+}
+
+impl Params {
+    /// The defaults of an assembly's LOFTEE: `master` for GRCh37 has the
+    /// END_TRUNC cutoff hard-coded at 180 (`LoF.pm:268`) and no percentile
+    /// END_TRUNC.
+    pub fn for_assembly(assembly: Assembly) -> Self {
+        match assembly {
+            Assembly::Grch38 => Params::default(),
+            Assembly::Grch37 => Params {
+                assembly,
+                gerp_end_trunc_cutoff: 180.0,
+                use_gerp_end_trunc: true,
+                ..Params::default()
+            },
         }
     }
 }
@@ -162,8 +220,11 @@ pub fn annotate(
                 cds_length(tr, params.fast_length_calculation)
             )
         });
-        info.push(format!("PERCENTILE:{}", fmt_g15(percentile)));
-        if !params.use_gerp_end_trunc {
+        let master = params.assembly == Assembly::Grch37;
+        if !master {
+            info.push(format!("PERCENTILE:{}", fmt_g15(percentile)));
+        }
+        if !params.use_gerp_end_trunc && !master {
             if percentile >= 1.0 - params.filter_position {
                 filters.push("END_TRUNC".into());
             }
@@ -174,10 +235,21 @@ pub fn annotate(
                 lof_position
             };
             let exact = fixes.is_enabled(Fix::GerpExact);
-            let (gerp_dist, dist) =
-                gerp_weighted_dist_traced(tr, pos, res, exact, &mut state.trace)?;
+            let (gerp_dist, dist) = gerp_weighted_dist_traced(
+                tr,
+                pos,
+                res,
+                exact,
+                params.assembly,
+                fixes,
+                &mut state.trace,
+            )?;
             info.push(format!("GERP_DIST:{}", fmt_g15(gerp_dist)));
             info.push(format!("BP_DIST:{dist}"));
+            if master {
+                // `LoF.pm:261` (master): after the GERP distance
+                info.push(format!("PERCENTILE:{}", fmt_g15(percentile)));
+            }
             if let Some(exon_number) = truthy(&tva.exon_number) {
                 let last_exon_length = last_exon_coding_length(tr, exon_number);
                 let d = dist - last_exon_length;
@@ -307,6 +379,9 @@ pub fn annotate(
         filters.push("ANC_ALLELE".into());
     }
 
+    if params.skip_lof_info {
+        info.clear();
+    }
     Ok(Some(LofAnnotation {
         confidence,
         filters,
@@ -354,7 +429,15 @@ pub fn gerp_weighted_dist(
     pos: i64,
     res: &dyn Resources,
 ) -> Result<(f64, i64), ResourceError> {
-    gerp_weighted_dist_traced(tr, pos, res, false, &mut None)
+    gerp_weighted_dist_traced(
+        tr,
+        pos,
+        res,
+        false,
+        Assembly::Grch38,
+        &FixSet::compat(),
+        &mut None,
+    )
 }
 
 fn gerp_weighted_dist_traced(
@@ -362,6 +445,8 @@ fn gerp_weighted_dist_traced(
     pos: i64,
     res: &dyn Resources,
     exact: bool,
+    assembly: Assembly,
+    fixes: &FixSet,
     trace: &mut Option<Vec<String>>,
 ) -> Result<(f64, i64), ResourceError> {
     let plus = tr.strand == 1;
@@ -375,7 +460,7 @@ fn gerp_weighted_dist_traced(
     let stop = stop.unwrap_or(0);
     let mut weighted = 0.0f64;
     let mut dist = 0i64;
-    for &(ex_start, ex_end) in &tr.exons {
+    for (i, &(ex_start, ex_end)) in tr.exons.iter().enumerate() {
         if plus {
             if pos > ex_end {
                 continue;
@@ -403,7 +488,19 @@ fn gerp_weighted_dist_traced(
         } else {
             (ex_start, ex_end)
         };
-        let g = if exact {
+        let whole = !last_exon && !in_affected;
+        let g = if whole && assembly == Assembly::Grch37 {
+            // `get_exon_gerp(transcript, i + 1)` (`gerp_dist.pl:58-61`): the
+            // `gerp_exons` row, which is the exon's per-base sum; no row is
+            // undef, 0 in the sum (55 Ensembl 87 coding transcripts)
+            match res.exon_gerp(&tr.stable_id, i as i64 + 1)? {
+                Some(g) => g,
+                None if fixes.is_enabled(Fix::GerpExonsMissing) => {
+                    res.interval_gerp(&tr.chrom, a, b)?
+                }
+                None => 0.0,
+            }
+        } else if exact {
             res.interval_gerp_exact(&tr.chrom, a, b)?
         } else {
             res.interval_gerp(&tr.chrom, a, b)?
@@ -413,7 +510,15 @@ fn gerp_weighted_dist_traced(
         if let Some(t) = trace {
             t.push(format!(
                 "GERP exon {ex_start}-{ex_end}{}: interval {a}..{b}, GERP {}, length {} (running {}, {dist})",
-                if last_exon { " (stop codon)" } else if in_affected { " (variant)" } else { "" },
+                if last_exon {
+                    " (stop codon)"
+                } else if in_affected {
+                    " (variant)"
+                } else if assembly == Assembly::Grch37 {
+                    " (gerp_exons)"
+                } else {
+                    ""
+                },
                 fmt_g15(g),
                 (b - a).abs(),
                 fmt_g15(weighted)

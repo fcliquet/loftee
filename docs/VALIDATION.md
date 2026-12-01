@@ -32,7 +32,7 @@ How loftee proves it gives the LOFTEE plugin's output (2026-11-30). The approach
 | **T3 production** | our existing VEP+LOFTEE BCFs (`*.VEP_GRCh38_112_standard.annotated.bcf`), stripped of the four LoF columns and re-annotated (no VEP run needed): 4,004 LoF rows in the first 36 families, the whole cohort later | real data, the `ghfc` profile with ANC_ALLELE off |
 | **T4 chromosome** | all of chr21 and chr22: every coding SNV and 1-bp indel | geometry at scale |
 | **T5 gnomAD v4.1** | the `vep` INFO of the gnomAD v4.1 exome/genome sites VCFs (VEP 105, GENCODE v39, LOFTEE `grch38` with ancestor, conservation and GERP): millions of LoF annotations, indels included | an independent oracle with ANC_ALLELE working. Needs the Ensembl 105 GFF3; gnomAD's exact LOFTEE parameters are to confirm (upstream #71) |
-| **T6 GRCh37** | as T2 on GRCh37 with `master` | phase 5/6 |
+| **T6 GRCh37** | `master` on GRCh37: the chr21–22 panel of 24 Ensembl 87 `basic` transcripts (194,155 variants) and 825 ANC_ALLELE targets, through VEP 115 with cache 112_GRCh37 | phase 5 (phase 6 adds splice predictions); passed with `run_splice_predictions:0` on 2026-12-01 (docs/ROADMAP.md) |
 
 ## Two comparison modes
 

@@ -7,11 +7,13 @@ uses the reference FASTA's own contig names (with or without `chr`), and REF
 comes from that FASTA.
 
 usage:
-  python3 make_panel.py GFF3.gz REF.fa CHROMS N_TRANSCRIPTS SEED > panel.vcf
+  python3 make_panel.py GFF3.gz REF.fa CHROMS N_TRANSCRIPTS SEED [TAG] > panel.vcf
   python3 make_panel.py GFF3.gz REF.fa @LIST.tsv 0 0 > panel.vcf
   e.g. make_panel.py Homo_sapiens.GRCh38.112.gff3.gz GRCh38.fasta 21,22 20 1
 With CHROMS, transcripts are drawn among Ensembl-canonical protein-coding ones,
-half on each strand, plus single-exon ones (a fifth of N, at least 2). With
+half on each strand, plus single-exon ones (a fifth of N, at least 2); TAG
+picks another tag than Ensembl_canonical (`basic` for Ensembl 87, GRCh37,
+which has no canonical tag). With
 @LIST.tsv (first column: unversioned transcript IDs, header line allowed, e.g.
 select_t2.py's output), exactly those transcripts are used, on any chromosome.
 """
@@ -63,6 +65,7 @@ def attributes(field):
 
 def main():
     gff, ref, chroms, n, seed = sys.argv[1:6]
+    tag = sys.argv[6] if len(sys.argv) > 6 else "Ensembl_canonical"
     listed = None
     if chroms.startswith("@"):
         with open(chroms[1:]) as fh:
@@ -85,7 +88,7 @@ def main():
                 ens = a["ID"].split(":", 1)[1]
                 if listed is not None and ens in listed:
                     tx[a["ID"]] = (f[0], f[6], ens)
-                elif listed is None and "Ensembl_canonical" in a.get("tag", ""):
+                elif listed is None and tag in a.get("tag", "").split(","):
                     tx[a["ID"]] = (f[0], f[6], ens)
             elif f[2] == "exon":
                 exons[a["Parent"]].append((int(f[3]), int(f[4])))

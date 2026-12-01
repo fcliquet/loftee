@@ -6,7 +6,7 @@ use std::io::{self, BufRead, BufReader, BufWriter, Write};
 use std::path::{Path, PathBuf};
 
 use flate2::read::MultiGzDecoder;
-use loftee_core::{Fix, FixSet, Params, Resources};
+use loftee_core::{Assembly, Fix, FixSet, Params, Resources};
 use loftee_io::transcripts::TranscriptSet;
 use loftee_io::transcripts::{load_gff3, load_gtf_nf_tags};
 use loftee_io::vcf::{csq_field_names, strip, Annotator, LOF_FIELDS};
@@ -40,9 +40,18 @@ Pack (instead of the files below and, unless --gff3 is given, the transcript mod
 Resources (each overrides the file of the same role in --resources DIR):
   --resources DIR        directory with the files below under their usual names
   --gerp-bigwig FILE     gerp_conservation_scores.homo_sapiens.GRCh38.bw
-  --conservation FILE    loftee.sql (PhyloCSF)
+  --gerp-file FILE       GRCh37: GERP_scores.final.sorted.txt.gz (+ .tbi)
+  --conservation FILE    loftee.sql (PhyloCSF); GRCh37: phylocsf_gerp.sql
   --human-ancestor FILE  human_ancestor.fa.gz (+ .fai, .gzi)
-  --fasta FILE           reference FASTA (+ .fai), required
+  --fasta FILE           reference FASTA (+ .fai), required (GRCh38.fasta or
+                         hs37d5.fa in --resources)
+
+Assembly:
+  --assembly GRCh38|GRCh37
+                         which LOFTEE to follow: the grch38 branch, or master
+                         for GRCh37 (tabix GERP, gerp_exons, END_TRUNC cutoff
+                         180, phylocsf_data). Default: read off the GERP file
+                         and PhyloCSF table given
 
 Run:
   -t, --threads N        threads for the records (default 1); the output keeps the
@@ -56,8 +65,9 @@ Behaviour:
   --vep-hgvs auto|yes|no whether the input's VEP ran with --hgvs (default: read
                          from its ##VEP-command-line); the plugin then saw indels
                          3'-shifted for PERCENTILE (fix percentile-unshifted)
-  --gerp-cutoff X        gerp_end_trunc_cutoff (default -58)
+  --gerp-cutoff X        gerp_end_trunc_cutoff (default -58; GRCh37 180)
   --min-intron-size N    min_intron_size (default 15)
+  --skip-lof-info        skip_lof_info: no LoF_info (master's option)
 ";
 
 /// A reader for a path: stdin for `-`, gunzip for `.gz`.
@@ -124,6 +134,8 @@ fn run_annotator(args: &[String], explain: Option<(String, Option<String>)>) -> 
     let (mut gff3, mut gtf, mut input, mut output) = (None, None, None, None);
     let mut fixes = FixSet::defaults();
     let mut params = Params::default();
+    let mut gerp_cutoff: Option<f64> = None;
+    let mut assembly: Option<Assembly> = None;
     let mut allow_missing = false;
     let mut vep_hgvs: Option<bool> = None;
     let mut threads: usize = 1;
@@ -145,9 +157,12 @@ fn run_annotator(args: &[String], explain: Option<(String, Option<String>)>) -> 
             "--resources" => dir = Some(value(&mut it, arg)?),
             "--pack" => pack = Some(value(&mut it, arg)?),
             "--gerp-bigwig" => paths.gerp_bigwig = Some(value(&mut it, arg)?.into()),
+            "--gerp-file" => paths.gerp_tabix = Some(value(&mut it, arg)?.into()),
             "--conservation" => paths.conservation = Some(value(&mut it, arg)?.into()),
             "--human-ancestor" => paths.human_ancestor = Some(value(&mut it, arg)?.into()),
             "--fasta" => paths.reference = Some(value(&mut it, arg)?.into()),
+            "--assembly" => assembly = Some(value(&mut it, arg)?.parse()?),
+            "--skip-lof-info" => params.skip_lof_info = true,
             "--allow-missing" => allow_missing = true,
             "--threads" | "-t" => {
                 threads = value(&mut it, arg)?
@@ -170,9 +185,11 @@ fn run_annotator(args: &[String], explain: Option<(String, Option<String>)>) -> 
             "--compat" => fixes = FixSet::compat(),
             "--check-complete-cds" => params.check_complete_cds = true,
             "--gerp-cutoff" => {
-                params.gerp_end_trunc_cutoff = value(&mut it, arg)?
-                    .parse()
-                    .map_err(|_| "--gerp-cutoff: not a number")?
+                gerp_cutoff = Some(
+                    value(&mut it, arg)?
+                        .parse()
+                        .map_err(|_| "--gerp-cutoff: not a number")?,
+                )
             }
             "--min-intron-size" => {
                 params.min_intron_size = value(&mut it, arg)?
@@ -196,22 +213,32 @@ fn run_annotator(args: &[String], explain: Option<(String, Option<String>)>) -> 
     }
     if let Some(dir) = &dir {
         let found = ResourcePaths::in_dir(dir);
-        paths.gerp_bigwig = paths.gerp_bigwig.or(found.gerp_bigwig);
+        // a GERP file given on the command line replaces the directory's,
+        // whichever its kind
+        if paths.gerp_bigwig.is_none() && paths.gerp_tabix.is_none() {
+            paths.gerp_bigwig = found.gerp_bigwig;
+            paths.gerp_tabix = found.gerp_tabix;
+        }
         paths.conservation = paths.conservation.or(found.conservation);
         paths.human_ancestor = paths.human_ancestor.or(found.human_ancestor);
         paths.reference = paths.reference.or(found.reference);
     }
     if paths.reference.is_none() {
         return Err(
-            "a reference FASTA is required (--fasta, or GRCh38.fasta in --resources)".into(),
+            "a reference FASTA is required (--fasta, or GRCh38.fasta / hs37d5.fa in --resources)"
+                .into(),
         );
     }
     if pack.is_none() && gff3.is_none() {
         return Err("--gff3 (or --pack) is required".into());
     }
     if pack.is_none() && fixes.is_enabled(Fix::MissingResources) {
+        let gerp = paths.gerp_bigwig.clone().or(paths.gerp_tabix.clone());
         let missing: Vec<&str> = [
-            ("GERP bigWig (--gerp-bigwig)", &paths.gerp_bigwig),
+            (
+                "GERP file (--gerp-bigwig, or --gerp-file for GRCh37)",
+                &gerp,
+            ),
             ("PhyloCSF table (--conservation)", &paths.conservation),
             ("ancestor FASTA (--human-ancestor)", &paths.human_ancestor),
         ]
@@ -248,6 +275,29 @@ fn run_annotator(args: &[String], explain: Option<(String, Option<String>)>) -> 
         ),
     };
     loftee_core::contig::check_lengths(&res.contig_lengths())?;
+    let found = match &res {
+        Loaded::Files(f) => f.assembly()?,
+        Loaded::Pack(_) => Some(Assembly::Grch38),
+    };
+    let assembly = match (assembly, found) {
+        (Some(a), Some(f)) if a != f => {
+            return Err(format!(
+                "--assembly {} but the resources are LOFTEE's {} ones",
+                a.name(),
+                f.name()
+            ))
+        }
+        (a, f) => a.or(f).unwrap_or_default(),
+    };
+    let base = Params::for_assembly(assembly);
+    let params = Params {
+        gerp_end_trunc_cutoff: gerp_cutoff.unwrap_or(base.gerp_end_trunc_cutoff),
+        fixes: params.fixes,
+        min_intron_size: params.min_intron_size,
+        check_complete_cds: params.check_complete_cds,
+        skip_lof_info: params.skip_lof_info,
+        ..base
+    };
     let resources = res.as_resources();
     let models = match (&gff3, stored) {
         (Some(gff3), _) => {
@@ -277,8 +327,9 @@ fn run_annotator(args: &[String], explain: Option<(String, Option<String>)>) -> 
         (None, Loaded::Files(_)) => unreachable!(),
     };
     let mode_line = format!(
-        "##LoF_mode=<loftee=\"{}\",assembly=\"GRCh38\",fixes=\"{}\",{source}>",
+        "##LoF_mode=<loftee=\"{}\",assembly=\"{}\",fixes=\"{}\",{source}>",
         env!("CARGO_PKG_VERSION"),
+        params.assembly.name(),
         params.fixes.header_value(),
     );
     let annotator = Annotator {
@@ -786,6 +837,7 @@ pub fn pack_command(args: &[String]) -> Result<(), String> {
     if let Some(dir) = &dir {
         let found = ResourcePaths::in_dir(dir);
         paths.gerp_bigwig = paths.gerp_bigwig.or(found.gerp_bigwig);
+        paths.gerp_tabix = paths.gerp_tabix.or(found.gerp_tabix);
         paths.conservation = paths.conservation.or(found.conservation);
         paths.human_ancestor = paths.human_ancestor.or(found.human_ancestor);
         if fasta.is_none() {
@@ -928,6 +980,9 @@ pub fn pack_command(args: &[String]) -> Result<(), String> {
         t0.elapsed()
     );
 
+    if paths.gerp_bigwig.is_none() && paths.gerp_tabix.is_some() {
+        return Err("packs are GRCh38-only for now: annotate GRCh37 from the files".into());
+    }
     let gerp_path = need(&paths.gerp_bigwig, "--gerp-bigwig")?;
     let anc_path = need(&paths.human_ancestor, "--human-ancestor")?;
     let bigwig = loftee_kent::BigWig::open(&gerp_path).map_err(|e| e.to_string())?;

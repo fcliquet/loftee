@@ -99,19 +99,20 @@ The intronic block (13–19) runs for **every** LoF with an `intron_number`, not
 | `apply_all` | `false` | default |
 | splice parameters | see the README (donor/acceptor cutoffs 0.98/0.99, MES 6/7, rescue 8.5, de novo 0.995…) | unused |
 
-## GRCh37 (`master`, v1.0.3)
+## GRCh37 (`master`)
 
-The differences from `grch38`, from `diff`:
+`--assembly GRCh37` follows `master` at c7a87df (2026-12-01). The copy deployed on Maestro (`tools/loftee-1.0.3_GRCh37`) is `master` without 5de737f, so without the `NO_EXON_NUMBER` flag: a frameshift or stop-gained with no exon number goes through the 50-bp rule there (upstream #35, #50). Every other file is the same. The differences from `grch38`, from `diff`:
 
 - **GERP**:
-  - per-base sums from a tabix file (`GERP_scores.final.sorted.txt.gz`, `gerp_file`) or MySQL `gerp_bases`, with the interval swapped if `a > b` (`master gerp_dist.pl:79–99`), so exact sums, no zoom;
-  - whole exons from the `gerp_exons` table of `phylocsf_gerp.sql` (`get_exon_gerp`);
-  - **cutoff hard-coded at +180** (`master LoF.pm:267`; upstream #105);
+  - partial exons: per-base sums from a tabix file (`GERP_scores.final.sorted.txt.gz`, `gerp_file`), the interval swapped if `a > b` (`master gerp_dist.pl:79–99`), so exact sums with no zoom. The index is VCF-format and the file has no REF column, so htslib 1.24's `tabix` drops the first base of every query (a zero-length record). htslib 1.9, in the oracle image, returns the whole interval, as loftee does. Upstream's sums thus depend on the installed tabix;
+  - whole exons: the `gerp_exons` table of `phylocsf_gerp.sql` (`get_exon_gerp`, transcript unversioned, exon index + 1). Each row equals the exon's per-base sum (579 of 579 exons checked). 55 Ensembl 87 coding transcripts have no rows, and their whole exons count as 0 (fix `gerp-exons-missing` sums them from the file);
+  - **cutoff hard-coded at +180** (`master LoF.pm:268`; upstream #105);
   - GERP is always used (no `use_gerp_end_trunc` switch).
-- PhyloCSF table `phylocsf_data` with column `exon_number`.
+- **Info order**: `GERP_DIST`, `BP_DIST`, then `PERCENTILE` (`grch38` writes PERCENTILE first).
+- PhyloCSF: table `phylocsf_data`, column `exon_number` (630,428 rows; `chr` names, strand and phase as in `phylocsf_summary`, but `end_coordinate` is 0-based like the start: all 630,428 rows are the Ensembl 87 GTF's CDS minus one at both ends, phase equal to the GTF frame. loftee reads it plus one). `max_score` is the best frame; `corresponding_orf_score` equals it in 97% of rows, and 5,770 rows can give PHYLOCSF_UNLIKELY_ORF.
 - `human_ancestor_fa` defaults to `human_ancestor.fa.rz`, so ANC_ALLELE is **on** by default.
-- **`run_splice_predictions` defaults to 1**, so GRCh37 equivalence needs the splice-prediction mode.
-- `skip_lof_info` option.
+- **`run_splice_predictions` defaults to 1**, so GRCh37 equivalence needs the splice-prediction mode (phase 6). The oracle runs with 0.
+- `skip_lof_info` option (`--skip-lof-info`, also offered for GRCh38).
 
 ## Splice predictions (optional)
 

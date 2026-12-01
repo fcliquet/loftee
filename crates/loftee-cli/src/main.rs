@@ -97,7 +97,7 @@ fn oracle_replay(args: &[String]) -> ExitCode {
         fixes: FixSet::compat(),
         show: 10,
         min_intron_size: 15,
-        gerp_end_trunc_cutoff: -58.0,
+        gerp_end_trunc_cutoff: None,
     };
     let mut it = args.iter();
     while let Some(arg) = it.next() {
@@ -108,9 +108,7 @@ fn oracle_replay(args: &[String]) -> ExitCode {
             "--min-intron-size" => {
                 opts.min_intron_size = it.next().and_then(|v| v.parse().ok()).unwrap_or(15)
             }
-            "--gerp-cutoff" => {
-                opts.gerp_end_trunc_cutoff = it.next().and_then(|v| v.parse().ok()).unwrap_or(-58.0)
-            }
+            "--gerp-cutoff" => opts.gerp_end_trunc_cutoff = it.next().and_then(|v| v.parse().ok()),
             "--fixes" => {
                 let mut set = FixSet::compat();
                 for name in it.next().map(String::as_str).unwrap_or("").split(',') {

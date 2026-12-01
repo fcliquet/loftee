@@ -123,9 +123,9 @@ where
     let file = File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let gz = path.extension().is_some_and(|e| e == "gz");
     let parsed = if gz {
-        fastvep_cache::gff::parse_gff3(MultiGzDecoder::new(file))
+        fastvep_cache::gff::parse_gff3(OldTypes::new(MultiGzDecoder::new(file)))
     } else {
-        fastvep_cache::gff::parse_gff3(file)
+        fastvep_cache::gff::parse_gff3(OldTypes::new(file))
     }
     .map_err(|e| format!("{}: {e}", path.display()))?;
     let mut by_id = HashMap::with_capacity(parsed.len());
@@ -148,6 +148,64 @@ where
         by_id.insert(tr.stable_id.to_string(), model);
     }
     Ok(TranscriptSet { by_id })
+}
+
+/// A GFF3 stream with Ensembl's older transcript types renamed to the ones
+/// fastVEP's parser reads: up to release 87 (GRCh37), a pseudogene's
+/// transcript has type `pseudogene` (`ID=transcript:...`), later
+/// `pseudogenic_transcript`. Without it, VEP's CSQ names transcripts the
+/// models lack.
+struct OldTypes<R: std::io::Read> {
+    inner: std::io::BufReader<R>,
+    line: Vec<u8>,
+    pos: usize,
+}
+
+impl<R: std::io::Read> OldTypes<R> {
+    fn new(inner: R) -> Self {
+        OldTypes {
+            inner: std::io::BufReader::with_capacity(1 << 20, inner),
+            line: Vec::new(),
+            pos: 0,
+        }
+    }
+}
+
+impl<R: std::io::Read> std::io::Read for OldTypes<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        use std::io::BufRead;
+        if self.pos == self.line.len() {
+            self.line.clear();
+            self.pos = 0;
+            if self.inner.read_until(b'\n', &mut self.line)? == 0 {
+                return Ok(0);
+            }
+            let mut cols = self.line.splitn(9, |&b| b == b'\t');
+            let renamed = match (cols.nth(2), cols.nth(5)) {
+                (Some(b"pseudogene"), Some(attrs)) if attrs.starts_with(b"ID=transcript:") => {
+                    let mut it = self.line.splitn(4, |&b| b == b'\t');
+                    let (a, b, _, rest) = (it.next(), it.next(), it.next(), it.next());
+                    Some(
+                        [
+                            a.unwrap(),
+                            b.unwrap(),
+                            b"pseudogenic_transcript",
+                            rest.unwrap(),
+                        ]
+                        .join(&b'\t'),
+                    )
+                }
+                _ => None,
+            };
+            if let Some(line) = renamed {
+                self.line = line;
+            }
+        }
+        let n = buf.len().min(self.line.len() - self.pos);
+        buf[..n].copy_from_slice(&self.line[self.pos..self.pos + n]);
+        self.pos += n;
+        Ok(n)
+    }
 }
 
 /// fastVEP's transcript as the Ensembl API gives it to LOFTEE.

@@ -16,4 +16,4 @@ pub use annotation::{Confidence, LofAnnotation};
 pub use fixes::{Fix, FixSet};
 pub use model::{Transcript, TvAllele, VariationFeature};
 pub use resources::{PhyloCsfScores, ResourceError, Resources};
-pub use rules::{annotate, Params, RecordState};
+pub use rules::{annotate, Assembly, Params, RecordState};
