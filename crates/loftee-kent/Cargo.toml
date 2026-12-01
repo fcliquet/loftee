@@ -6,6 +6,13 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish.workspace = true
+description = "Port of the kent bigWig summary path used by Bio::DB::BigWig"
+
+[dependencies]
+flate2 = { workspace = true }
+
+[dev-dependencies]
+loftee-core = { workspace = true }
 
 [lints]
 workspace = true

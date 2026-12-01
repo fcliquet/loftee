@@ -31,15 +31,25 @@ Roadmap for loftee, written 2026-11-30 before any code. Each phase ends at a gat
 
 ## Phase 2: core GRCh38, Mode A (VEP input)
 
-- [ ] Transcript models from GFF3/fastVEP cache, checked against the Perl dump (every protein-coding transcript of Ensembl 112)
+- [ ] Transcript models from GFF3/fastVEP cache, checked against the Perl dump (every protein-coding transcript of Ensembl 112). Next: `fastvep-cache`/`fastvep-genome` v0.6.2 carry every field the rules read
 - [ ] CSQ reading/writing with VEP escaping; LoF columns appended
-- [ ] Rules:
+- [x] Rules (`loftee-core/src/rules.rs`), ported line by line from `LoF.pm`, `gerp_dist.pl`, `utr_splice.pl`, with Perl's `%.15g` number format (2026-12-01):
   - PERCENTILE;
   - GERP distance (original bigWig through the kent port) and 50-bp rule, END_TRUNC;
   - SINGLE_EXON, NO_EXON_NUMBER, INCOMPLETE_CDS;
   - PhyloCSF (SQLite);
   - INTRON_SIZE, SMALL_INTRON, GC_TO_GT_DONOR, NON_CAN_SPLICE, 5UTR/3UTR_SPLICE, NAGNAG;
   - ANC_ALLELE (bgzip FASTA)
+- [x] `loftee-kent`: the kent 335 summary path of `Bio::DB::BigWig` (zoom choice, overlap weighting, `normalizeCount`, sums in kent's order): all 1,230 oracle intervals equal as printed strings (2026-12-01)
+- [x] `loftee-resources`: bigWig, PhyloCSF (read into memory), plain and bgzip FASTA (`.fai`/`.gzi`), all looked up through canonical contig names (2026-12-01)
+- [x] `loftee oracle-replay`: the oracle's recorded inputs (LoFProbe) through the rules, in compat mode: **every golden LoF row identical**, 13,153,696 rows (panel 161,718; ANC targets 867; small-intron deletions 1,645; T2 5,922,923; T4 7,066,543; 13,157,933 replayed, as the probe recorded some rows twice), and the reference reads equal to VEP's (every 9-bp context, 693,409 intron motifs). 3 min for T2+T4 (2026-12-01)
+- [x] T1: 16 hand-built cases (`loftee-core/tests/t1_rules.rs`), both strands, every branch, each fix; run in CI without data (2026-12-01)
+- [x] Canary: GERP cutoff −57 or −59 fails the panel replay (18 and 27 rows). Ensembl 112 has no coding intron of 14–16 bp, so `min_intron_size` is only seen by T1 (2026-12-01)
+- [x] Fix attribution on the replay (T2+T4, each fix alone over compat, then all): the defaults are exactly the union of the single-fix differences (2026-12-01):
+  - `complete-cds`: 704 rows HC→LC `INCOMPLETE_CDS` (transcripts tagged `cds_start_NF`/`cds_end_NF` in VEP's cache);
+  - `phylocsf-exon-match`: 2,592,766 rows that were `PHYLOCSF_TOO_SHORT` (79%) get scores from the same coding exon of another transcript, 250,924 change score, 3,131 lose a score upstream read from another exon. Flags only, never HC/LC;
+  - `phylocsf-flag`: 3,262,343 rows move `PHYLOCSF_TOO_SHORT` from info to flags;
+  - `nagnag-strand`, `gc-to-gt-allele`, `anc-multiallelic`: no change on these biallelic panels; T1 covers them
 - [ ] `--compat` and `--compat-<item>` for every fix; contig-name resolver (chr or not, length checks, `--contig-map`)
 - [ ] Fixes on by default: `anc-allele`, `anc-multiallelic`, `missing-resources`, `gc-to-gt-allele`, `nagnag-strand`, `phylocsf-flag`, `phylocsf-exon-match`, `complete-cds`, `options`
 - [ ] `loftee compare`, `strip`, `explain`

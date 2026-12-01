@@ -4,7 +4,7 @@ A standalone, fast reimplementation of the [LOFTEE](https://github.com/konradjk/
 
 It reads an annotated VCF/BCF and appends `LoF`, `LoF_filter`, `LoF_flags` and `LoF_info` to each CSQ entry, as VEP writes them, so tools that read the plugin's output (`bcftools +split-vep`, pywombat) need no change.
 
-**Status**: phase 0 (scaffold). Only `loftee fixes` and `loftee --version` work. See [docs/ROADMAP.md](docs/ROADMAP.md).
+**Status**: phase 2 under way. The rules, the GERP bigWig port and the resource readers reproduce every one of the 13 million oracle LoF rows when given the plugin's own inputs (`loftee oracle-replay`). Reading VCFs and transcript models (`loftee annotate`) is next. See [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Behaviour
 
@@ -33,7 +33,7 @@ It reads an annotated VCF/BCF and appends `LoF`, `LoF_filter`, `LoF_flags` and `
 |---|---|
 | `loftee-core` | The rules as pure functions; fixes, LoF fields, contig naming |
 | `loftee-kent` | Port of the kent bigWig summary that upstream reaches through `Bio::DB::BigWig` |
-| `loftee-resources` | GERP, ancestor and PhyloCSF readers, and the packs |
+| `loftee-resources` | GERP, ancestor, PhyloCSF and reference readers (packs in phase 4) |
 | `loftee-io` | VCF/BCF and CSQ reading and writing |
 | `loftee-cli` | The `loftee` binary |
 
@@ -42,6 +42,13 @@ It reads an annotated VCF/BCF and appends `LoF`, `LoF_filter`, `LoF_flags` and `
 ```bash
 cargo build --release
 cargo test --workspace
+```
+
+Tests that need the data files (the GERP bigWig against the Perl oracle, the replay of the golden sets in git) look in `resources/` or `$LOFTEE_RESOURCES`, and are skipped without them. The large golden files are replayed by hand:
+
+```bash
+oracle/fetch_golden.sh 't2_*'
+target/release/loftee oracle-replay data/golden/t2_a data/golden/t2_b data/golden/t2_c data/golden/t2_d
 ```
 
 Data files are not in git: see [resources/README.md](resources/README.md).

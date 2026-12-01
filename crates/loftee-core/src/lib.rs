@@ -6,6 +6,13 @@
 pub mod annotation;
 pub mod contig;
 pub mod fixes;
+pub mod model;
+pub mod perl;
+pub mod resources;
+pub mod rules;
 
 pub use annotation::{Confidence, LofAnnotation};
 pub use fixes::{Fix, FixSet};
+pub use model::{Transcript, TvAllele, VariationFeature};
+pub use resources::{PhyloCsfScores, ResourceError, Resources};
+pub use rules::{annotate, Params, RecordState};
