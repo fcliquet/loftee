@@ -5,7 +5,14 @@
 //! Ensembl's GFF3 leaves out the `cds_start_NF`/`cds_end_NF` tags. fastVEP
 //! reads them off the sequence once the CDS is built
 //! (`Transcript::build_sequences`), as Ensembl's database records them; that
-//! needs the reference FASTA.
+//! needs the reference FASTA. GENCODE's GFF3 carries them, and fastVEP keeps
+//! them as written.
+//!
+//! Ensembl's GFF3 names a transcript `transcript:ENST00000334151` with its
+//! version apart; GENCODE's names it `ENST00000334151.3`, and its copies in
+//! chromosome Y's pseudo-autosomal regions `ENST00000381192.10_PAR_Y`. Models
+//! are keyed by [`transcript_key`] (unversioned, `_PAR_Y` kept), and the rules
+//! get the bare unversioned id, as the plugin gets it from VEP.
 
 use std::collections::HashMap;
 use std::fs::File;
@@ -24,7 +31,19 @@ pub struct Model {
     pub transcript: Transcript,
 }
 
-/// The transcripts of one GFF3, by unversioned stable id.
+/// A transcript's key: its id without version, keeping GENCODE's `_PAR_Y`
+/// suffix (the chromosome Y copy of a pseudo-autosomal transcript).
+pub fn transcript_key(id: &str) -> String {
+    let base = id.split('.').next().unwrap_or(id);
+    let base = base.strip_suffix("_PAR_Y").unwrap_or(base);
+    if id.ends_with("_PAR_Y") {
+        format!("{base}_PAR_Y")
+    } else {
+        base.to_string()
+    }
+}
+
+/// The transcripts of one GFF3, by [`transcript_key`].
 #[derive(Debug, Default)]
 pub struct TranscriptSet {
     by_id: HashMap<String, Model>,
@@ -33,8 +52,7 @@ pub struct TranscriptSet {
 impl TranscriptSet {
     /// The model of a CSQ `Feature` (`ENST00000334151.3` or unversioned).
     pub fn get(&self, feature: &str) -> Option<&Model> {
-        let id = feature.split('.').next().unwrap_or(feature);
-        self.by_id.get(id)
+        self.by_id.get(&transcript_key(feature))
     }
 
     /// Number of transcripts.
@@ -96,7 +114,7 @@ pub fn load_gtf_nf_tags(path: &Path) -> Result<NfTags, String> {
             continue;
         };
         tags.insert(
-            id.to_string(),
+            transcript_key(id),
             (
                 attrs.contains("tag \"cds_start_NF\""),
                 attrs.contains("tag \"cds_end_NF\""),
@@ -141,11 +159,14 @@ where
         }
         let mut model = convert(&tr, tags_known);
         if let Some(tags) = gtf_tags {
-            let (start_nf, end_nf) = tags.get(&*tr.stable_id).copied().unwrap_or_default();
+            let (start_nf, end_nf) = tags
+                .get(&transcript_key(&tr.stable_id))
+                .copied()
+                .unwrap_or_default();
             model.transcript.cds_start_nf = Some(start_nf);
             model.transcript.cds_end_nf = Some(end_nf);
         }
-        by_id.insert(tr.stable_id.to_string(), model);
+        by_id.insert(transcript_key(&tr.stable_id), model);
     }
     Ok(TranscriptSet { by_id })
 }
@@ -234,10 +255,22 @@ fn convert(tr: &fastvep_genome::Transcript, tags_known: bool) -> Model {
         })
         .collect();
     let flag = |name: &str| tags_known.then(|| tr.flags.iter().any(|f| f == name));
+    // GENCODE: `ENST00000334151.3`, or `ENST00000381192.10_PAR_Y`
+    let (bare, version) = match tr.stable_id.split_once('.') {
+        Some((id, v)) => (
+            id.to_string(),
+            tr.version
+                .or_else(|| v.trim_end_matches("_PAR_Y").parse().ok()),
+        ),
+        None => (
+            tr.stable_id.trim_end_matches("_PAR_Y").to_string(),
+            tr.version,
+        ),
+    };
     Model {
-        version: tr.version,
+        version,
         transcript: Transcript {
-            stable_id: tr.stable_id.to_string(),
+            stable_id: bare,
             chrom: tr.chromosome.to_string(),
             strand,
             biotype: tr.biotype.to_string(),
@@ -300,4 +333,23 @@ pub fn filter_gencode_basic(src: &Path, dst: &Path) -> Result<(usize, usize), St
     }
     gz.finish().map_err(io)?.flush().map_err(io)?;
     Ok((kept, total))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keys_drop_the_version_and_keep_par_y() {
+        assert_eq!(transcript_key("ENST00000334151"), "ENST00000334151");
+        assert_eq!(transcript_key("ENST00000334151.3"), "ENST00000334151");
+        assert_eq!(
+            transcript_key("ENST00000381192.10_PAR_Y"),
+            "ENST00000381192_PAR_Y"
+        );
+        assert_eq!(
+            transcript_key("ENST00000381192_PAR_Y"),
+            "ENST00000381192_PAR_Y"
+        );
+    }
 }
