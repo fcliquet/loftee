@@ -1,11 +1,14 @@
 # fastVEP (official release binary) + loftee + htslib, for ghfc-ngs's FASTVEP_LOFTEE step.
 # linux/amd64; loftee is cross-compiled on the build machine's own platform (fast on an
-# arm64 Mac), the final image is amd64. Build from the repository root:
+# arm64 Mac), the final image is amd64. Published on Docker Hub as fcliquet/fastvep-loftee,
+# tagged with loftee's version (Apptainer: docker://fcliquet/fastvep-loftee:<version>).
+# Build and publish from a clean checkout at the repository root:
 #
-#   docker buildx build --platform linux/amd64 -f docker/Dockerfile -t fastvep-loftee:<version> --load .
-#
-# On an HPC cluster without Docker, convert it to an Apptainer image:
-# docker save, then apptainer build fastvep-loftee.sif docker-archive://fastvep-loftee.tar
+#   v=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml)
+#   docker buildx build --platform linux/amd64 -f docker/Dockerfile -t fcliquet/fastvep-loftee:$v \
+#     --label org.opencontainers.image.source=https://github.com/fcliquet/loftee \
+#     --label org.opencontainers.image.revision=$(git rev-parse HEAD) --load .
+#   docker push fcliquet/fastvep-loftee:$v
 
 FROM --platform=$BUILDPLATFORM rust:1-bookworm AS build
 RUN dpkg --add-architecture amd64 \

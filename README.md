@@ -112,6 +112,8 @@ target/release/loftee oracle-replay data/golden/t2_a data/golden/t2_b data/golde
 
 Data files are not in git: see [resources/README.md](resources/README.md).
 
+A container image with fastVEP (its official release binary), loftee and htslib is on Docker Hub, tagged with loftee's version: `docker pull fcliquet/fastvep-loftee:0.0.1` (Apptainer: `docker://fcliquet/fastvep-loftee:0.0.1`). It is built from [docker/Dockerfile](docker/Dockerfile).
+
 ## Licence
 
 Apache-2.0 ([LICENSE](LICENSE)). loftee reimplements LOFTEE, whose `grch38` branch is Apache-2.0 and `master` branch MIT. See [NOTICE](NOTICE).
