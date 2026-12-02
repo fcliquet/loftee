@@ -4,7 +4,7 @@ Roadmap for loftee, written 2026-11-30 before any code. Each phase ends at a gat
 
 ## Phase 0: setup
 
-- [x] Create the private GitHub repository `fcliquet/loftee` (2026-11-30)
+- [x] Create the GitHub repository `fcliquet/loftee` (2026-11-30; private until 2026-12-02, public since)
 - [x] Rust workspace (crates in [Design](DESIGN.md)), GitHub Actions: fmt, clippy, unit tests; large test data outside git (2026-11-30)
 - [x] LICENSE: Apache-2.0 (LOFTEE `grch38` is Apache-2.0, `master` MIT), upstream notices in NOTICE (2026-11-30)
 - [x] MaxEntScan terms: not settled, so loftee does not ship its tables; they are read from a LOFTEE checkout (`--loftee-path`), as upstream reads them from `loftee_path` (2026-12-02)
