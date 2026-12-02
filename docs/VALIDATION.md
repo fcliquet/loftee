@@ -21,7 +21,7 @@ How loftee proves it gives the LOFTEE plugin's output (2026-11-30). The approach
   - dumps the Ensembl transcript fields the plugin reads (exons in order, `coding_region_start/end`, `cdna_coding_start/end`, intron sequences).
 
   The last of these checks our transcript models apart from any rule.
-- Runs on Maestro (apptainer) or locally in Docker with copies of the data (Docker on the Mac cannot see the SMB share).
+- Runs on the production cluster (Apptainer) or locally in Docker with copies of the data (Docker on the Mac cannot see the network share).
 
 ## Test sets
 

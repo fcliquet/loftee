@@ -1,6 +1,9 @@
 //! A faithful port of the kent bigWig summary path that upstream LOFTEE reaches
 //! through `Bio::DB::BigWig`, so that `GERP_DIST` comes out bit for bit the same.
 //!
+//! Derived from the UCSC kent source, `src/lib`, Copyright (C) 2012-2014 The
+//! Regents of the University of California, MIT License (see NOTICE).
+//!
 //! Ported from kent `v335_base` (the version the `ensembl-vep:release_115.0`
 //! image builds `Bio::DB::BigWig` against): `bbiRead.c`
 //! (`bbiSummaryArrayExtended`, `bbiBestZoom`, `bbiSummarySlice`,

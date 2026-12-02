@@ -27,5 +27,41 @@ This product reimplements the LOFTEE VEP plugin
     OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
     THE SOFTWARE.
 
-The behaviour of LOFTEE is reimplemented, not its code copied; the differences
+LOFTEE's Perl is reimplemented in Rust, rule by rule (and, for the splice
+predictions, function by function), with its behaviour kept; the differences
 from upstream are listed in docs/DESIGN.md ("Fixed by default").
+
+crates/loftee-kent ports, line by line, part of the bigWig reader of the UCSC
+"kent" source tree (https://github.com/ucscGenomeBrowser/kent, version v335):
+src/lib/bbiRead.c (Copyright (C) 2014 The Regents of the University of
+California), src/lib/bwgQuery.c (Copyright (C) 2012), src/lib/cirTree.c
+(Copyright (C) 2014) and src/lib/bPlusTree.c (Copyright (C) 2013). kent's
+src/lib is licensed under the MIT License:
+
+    Copyright (C) 2001 UC Regents
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy
+    of this software and associated documentation files (the "Software"), to deal
+    in the Software without restriction, including without limitation the rights
+    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+    copies of the Software, and to permit persons to whom the Software is
+    furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+    THE SOFTWARE.
+
+crates/loftee-core/src/splice.rs computes MaxEntScan splice-site scores (Yeo G,
+Burge CB. Maximum entropy modeling of short sequence motifs with applications
+to RNA splicing signals. J Comput Biol 2004;11:377-394), as LOFTEE's copies of
+score5.pl and score3.pl do, including their consensus and background
+frequencies. MaxEntScan's score tables (me2x5, splicemodels/) and LOFTEE's
+splice models (splice_data/) are not distributed with loftee: it reads them
+from a LOFTEE checkout given at run time.

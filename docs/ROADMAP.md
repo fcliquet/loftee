@@ -77,10 +77,10 @@ Roadmap for loftee, written 2026-11-30 before any code. Each phase ends at a gat
 - [x] **T3 (36 production families, `--vep-hgvs yes`, no ancestor, as deployed): 4,102 LoF entries in both, 4,093 identical, 0 differing with the same inputs**; 9 production calls lost (start/stop indels as above), 23 gained (transcripts missing from the cache), none only in production (2026-12-01)
 - [x] Reported to fastVEP: UCSC names of unplaced and alt contigs, https://github.com/Huang-lab/fastVEP/issues/198 (2026-12-01)
 - [ ] T5: gnomAD v4.1 `vep` field, Ensembl 105 GFF3 (needs gnomAD's exact LOFTEE parameters)
-- [x] Image `fastvep-loftee` (`docker/Dockerfile`: fastVEP's official v0.6.2 release binary, sha256 checked, + loftee cross-compiled + htslib, linux/amd64, 42 MB), kept private: an Apptainer `.sif` on Maestro, no registry (2026-12-01)
+- [x] Image `fastvep-loftee` (`docker/Dockerfile`: fastVEP's official v0.6.2 release binary, sha256 checked, + loftee cross-compiled + htslib, linux/amd64, 42 MB), kept private while the repository was: an Apptainer `.sif` on the production cluster, no registry (2026-12-01)
 - [x] ghfc-ngs branch `fastvep-loftee`: `annotation_engine: fastvep` runs `FASTVEP_LOFTEE` in place of `VEP_ANNOTATION` (same output name and place, so `BCFTOOLS_ANNOTATE` and Wombat are unchanged), loftee defaults (`loftee_args: "--compat"` for the plugin); params validated and documented; a stub pass and three refusal tests; every existing stub list unchanged (2026-12-01)
-- [x] On Maestro, the step's commands on three production families: 54–68 s each on 8 cores, under 1 GB (production VEP: 12–16 min on 18 cores). With `--compat --vep-hgvs yes`: 0 LoF differences with the same inputs, 8 at start/stop codons, 2 gained; `CLIN_SIG` identical variant by variant (the Wombat filters read it) (2026-12-01)
-- [ ] Merge the ghfc-ngs branch; production copies of the image, the GENCODE-basic GFF3, its compiled cache and the GTF (proposed: `scratch-cache/fastvep-loftee/`)
+- [x] On the production cluster, the step's commands on three production families: 54–68 s each on 8 cores, under 1 GB (production VEP: 12–16 min on 18 cores). With `--compat --vep-hgvs yes`: 0 LoF differences with the same inputs, 8 at start/stop codons, 2 gained; `CLIN_SIG` identical variant by variant (the Wombat filters read it) (2026-12-01)
+- [ ] Merge the ghfc-ngs branch; production copies of the image, the GENCODE-basic GFF3, its compiled cache and the GTF (proposed: a `fastvep-loftee/` directory of the production reference cache)
 - [ ] Wombat tables on a few families with the pipeline itself; MNV re-annotation (`VEP_MNV_ANNOTATION`) still runs VEP
 - [ ] **Gate**: Mode B differences all explained (done on T2–T4 and T3); the Wombat `rare_high_impact`/`rare_homalt` tables equal, or differing only where fastVEP's consequences differ
 
@@ -93,7 +93,7 @@ Roadmap for loftee, written 2026-11-30 before any code. Each phase ends at a gat
 - [x] Threads with ordered output (`--threads N`, batches of 4,096 records on a rayon pool; positioned reads in the bgzip reader): T4 a, 1.37 M records, 24.7 s on 1 thread, 14.5 s on 4, 12.3 s on 8 or 16, of which about 7 s is reading the GFF3 and GTF (2026-12-01)
 - [x] **Determinism gate**: 1, 4, 8 and 16 threads give byte-identical output, and `--compat` stays equal to the plugin on all 5,959,789 entries (2026-12-01)
 - [ ] Benchmark on a whole cohort against VEP+LOFTEE
-- [x] Container image (`docker/Dockerfile`, with fastVEP); resources on Maestro (test area, phase 3)
+- [x] Container image (`docker/Dockerfile`, with fastVEP); resources on the production cluster (test area, phase 3)
 
 ## Phase 5: GRCh37 profile
 
@@ -103,7 +103,7 @@ Roadmap for loftee, written 2026-11-30 before any code. Each phase ends at a gat
 - [x] ANC_ALLELE targets (825 SNVs genome-wide): Mode A 4,043 of 4,043 entries equal in compat, replay 831 of 831; defaults change one entry (`phylocsf-flag`) (2026-12-01)
 - [x] Panel chr21–22 (24 transcripts, 194,155 variants, 418,272 LoF rows): replay 418,272 of 418,272 equal (0 of 19,225 intron motifs differ); Mode A 1,217,345 of 1,217,345 entries equal in compat; canary: cutoff 181 flips 72 rows to END_TRUNC, 179 flips 21 back (the `<= 180` boundary is exercised), `min_intron_size` 80 adds SMALL_INTRON to 246 rows (the panel's shortest intron is 52 bp, so 15→16 cannot bite). Defaults: 167,134 entries move PHYLOCSF_TOO_SHORT to the flags (`phylocsf-flag`); `phylocsf-exon-match` gives scores to 2,835 of them (97 become PHYLOCSF_UNLIKELY_ORF); no LoF or filter changes. Fixtures: `modeA37_panel_every50` (3,884 records), `modeA37_anc_targets`, golden `anc37_targets` (2026-12-01)
 - Found on the panel: `phylocsf_data`'s `end_coordinate` is 0-based (all 630,428 rows are the GTF CDS minus one at both ends), unlike `phylocsf_summary`; read plus one, or `phylocsf-exon-match` finds no row by coordinates.
-- Note: the GRCh37 copy on Maestro lacks `NO_EXON_NUMBER` (5de737f, docs/REFERENCE.md); loftee follows `master` HEAD, as the oracle does.
+- Note: the production GRCh37 copy lacks `NO_EXON_NUMBER` (5de737f, docs/REFERENCE.md); loftee follows `master` HEAD, as the oracle does.
 - [x] `master` turns splice predictions **on** by default: done in phase 6, on by default for GRCh37 too (2026-12-02)
 
 ## Phase 6: splice predictions (OS, optional)

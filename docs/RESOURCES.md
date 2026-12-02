@@ -1,6 +1,6 @@
 # Resources
 
-The data files LOFTEE reads, and what loftee would do with each (2026-11-30). Sizes are from the deployed copy on helix (`tools/loftee-1.0.4_GRCh38`). Download links are in the upstream README (`personal.broadinstitute.org/konradk/loftee_data/GRCh38/`). Freddy can also copy them into the project directory on request.
+The data files LOFTEE reads, and what loftee would do with each (2026-11-30). Sizes are from the copy deployed in production (`tools/loftee-1.0.4_GRCh38`). Download links are in the upstream README (`personal.broadinstitute.org/konradk/loftee_data/GRCh38/`).
 
 ## Principle
 

@@ -4,8 +4,8 @@
 #
 #   docker buildx build --platform linux/amd64 -f docker/Dockerfile -t fastvep-loftee:<version> --load .
 #
-# The image is private (the loftee repository is): it goes to Maestro as an Apptainer .sif
-# (docker save, then apptainer build ... docker-archive://), not to a registry.
+# On an HPC cluster without Docker, convert it to an Apptainer image:
+# docker save, then apptainer build fastvep-loftee.sif docker-archive://fastvep-loftee.tar
 
 FROM --platform=$BUILDPLATFORM rust:1-bookworm AS build
 RUN dpkg --add-architecture amd64 \

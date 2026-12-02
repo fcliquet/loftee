@@ -4,9 +4,9 @@ Data files live here locally; everything in this directory except this README an
 
 ## Current set (copied 2026-11-30)
 
-The files production uses. Production's VEP reads them from `/pasteur/appa/scratch/ghfc/scratch-cache/`; they were copied from its mirror on helix, `/pasteur/helix/projects/ghfc_wgs/references/scratch-cache/`. The plugin code there is the LOFTEE `grch38` branch.
+The files production uses, copied from its reference mirror (`references/scratch-cache/`). The plugin code there is the LOFTEE `grch38` branch.
 
-| File | Size | From (helix `references/scratch-cache/`) | Used for |
+| File | Size | From (`references/scratch-cache/`) | Used for |
 |---|---|---|---|
 | `gerp_conservation_scores.homo_sapiens.GRCh38.bw` | 12 GB | `ensembl-vep-plugins/` | `GERP_DIST`, `END_TRUNC` |
 | `human_ancestor.fa.gz` + `.fai` + `.gzi` | 844 MB | `loftee/` | `ANC_ALLELE` (Ensembl names `1`…`22`, `X`, `Y`) |
@@ -17,6 +17,6 @@ The files production uses. Production's VEP reads them from `/pasteur/appa/scrat
 
 The Ensembl files match Ensembl's `CHECKSUMS` (BSD sum). Upstream LOFTEE downloads: `https://personal.broadinstitute.org/konradk/loftee_data/GRCh38/`.
 
-Also, for the oracle: `vep-cache/homo_sapiens/112_GRCh38` (26 GB, production's VEP cache, from helix `references/ensembl-vep-data/`) and `vep-cache-mini/` (its chromosomes 21 and 22 only). Not in `SHA256SUMS` (1,428 entries).
+Also, for the oracle: `vep-cache/homo_sapiens/112_GRCh38` (26 GB, production's VEP cache, from `references/ensembl-vep-data/`) and `vep-cache-mini/` (its chromosomes 21 and 22 only). Not in `SHA256SUMS` (1,428 entries).
 
 See [docs/RESOURCES.md](../docs/RESOURCES.md) for how each is used and packed.

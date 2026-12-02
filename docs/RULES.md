@@ -1,6 +1,6 @@
 # LOFTEE v1 rules
 
-The behaviour of the LOFTEE VEP plugin to reproduce in loftee, read from the source on 2026-11-30. Citations are `file:line` on the `grch38` branch (= the copy deployed on Maestro), unless marked `master` (GRCh37). This is the specification: each rule below needs a test ([LOFTEE validation](VALIDATION.md)).
+The behaviour of the LOFTEE VEP plugin to reproduce in loftee, read from the source on 2026-11-30. Citations are `file:line` on the `grch38` branch (= the copy deployed in production), unless marked `master` (GRCh37). This is the specification: each rule below needs a test ([LOFTEE validation](VALIDATION.md)).
 
 ## Entry and confidence (`LoF.pm` `run`, 144–330)
 
@@ -85,7 +85,7 @@ The intronic block (13–19) runs for **every** LoF with an `intron_number`, not
 
 | Parameter | Default | Our production ini |
 |---|---|---|
-| `loftee_path` | `/vep/loftee/` | scratch-cache plugins dir |
+| `loftee_path` | `/vep/loftee/` | the reference cache's plugins dir |
 | `human_ancestor_fa` | `false` | `.../loftee/human_ancestor.fa.gz` (but see `ANC_ALLELE` above) |
 | `conservation_file` | `false` | `.../loftee/loftee.sql` |
 | `gerp_bigwig` | `loftee_path` + `gerp_conservation_scores.homo_sapiens.GRCh38.bw` | `.../loftee/gerp_conservation_scores.homo_sapiens.GRCh38.bw` |
@@ -101,7 +101,7 @@ The intronic block (13–19) runs for **every** LoF with an `intron_number`, not
 
 ## GRCh37 (`master`)
 
-`--assembly GRCh37` follows `master` at c7a87df (2026-12-01). The copy deployed on Maestro (`tools/loftee-1.0.3_GRCh37`) is `master` without 5de737f, so without the `NO_EXON_NUMBER` flag: a frameshift or stop-gained with no exon number goes through the 50-bp rule there (upstream #35, #50). Every other file is the same. The differences from `grch38`, from `diff`:
+`--assembly GRCh37` follows `master` at c7a87df (2026-12-01). The copy deployed in production (`tools/loftee-1.0.3_GRCh37`) is `master` without 5de737f, so without the `NO_EXON_NUMBER` flag: a frameshift or stop-gained with no exon number goes through the 50-bp rule there (upstream #35, #50). Every other file is the same. The differences from `grch38`, from `diff`:
 
 - **GERP**:
   - partial exons: per-base sums from a tabix file (`GERP_scores.final.sorted.txt.gz`, `gerp_file`), the interval swapped if `a > b` (`master gerp_dist.pl:79–99`), so exact sums with no zoom. The index is VCF-format and the file has no REF column, so htslib 1.24's `tabix` drops the first base of every query (a zero-length record). htslib 1.9, in the oracle image, returns the whole interval, as loftee does. Upstream's sums thus depend on the installed tabix;

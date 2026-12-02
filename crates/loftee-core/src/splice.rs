@@ -3,6 +3,8 @@
 //! `svm.pl`, `loftee_splice_utils.pl` and MaxEntScan (`maxEntScan/score5.pl`,
 //! `score3.pl`). Line numbers in comments are those files'.
 //!
+//! MaxEntScan: Yeo & Burge, J Comput Biol 2004;11:377-394 (see NOTICE).
+//!
 //! The tables (MaxEntScan's, the motif lists, the logistic models and the
 //! SVM) are read from a LOFTEE checkout, as upstream reads them from
 //! `loftee_path`: loftee does not ship them.
