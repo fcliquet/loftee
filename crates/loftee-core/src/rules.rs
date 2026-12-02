@@ -10,6 +10,7 @@ use crate::fixes::{Fix, FixSet};
 use crate::model::{number_parts, Transcript, TvAllele, VariationFeature};
 use crate::perl::fmt_g15;
 use crate::resources::{ResourceError, Resources};
+use crate::splice::{SpliceParams, Stop};
 
 /// LOFTEE's parameters (`LoF.pm:73-131`), grch38 defaults.
 #[derive(Debug, Clone, PartialEq)]
@@ -37,6 +38,10 @@ pub struct Params {
     pub assembly: Assembly,
     /// `skip_lof_info` (`master` only upstream): no `LoF_info`.
     pub skip_lof_info: bool,
+    /// `run_splice_predictions`: off in `grch38`, on in `master`.
+    pub run_splice_predictions: bool,
+    /// The splice predictions' cutoffs.
+    pub splice: SpliceParams,
 }
 
 /// The two LOFTEE code lines. `grch38` reads GERP from a bigWig and
@@ -88,14 +93,16 @@ impl Default for Params {
             fixes: FixSet::defaults(),
             assembly: Assembly::Grch38,
             skip_lof_info: false,
+            run_splice_predictions: false,
+            splice: SpliceParams::default(),
         }
     }
 }
 
 impl Params {
     /// The defaults of an assembly's LOFTEE: `master` for GRCh37 has the
-    /// END_TRUNC cutoff hard-coded at 180 (`LoF.pm:268`) and no percentile
-    /// END_TRUNC.
+    /// END_TRUNC cutoff hard-coded at 180 (`LoF.pm:268`), no percentile
+    /// END_TRUNC, and splice predictions on (`LoF.pm:98`).
     pub fn for_assembly(assembly: Assembly) -> Self {
         match assembly {
             Assembly::Grch38 => Params::default(),
@@ -103,6 +110,7 @@ impl Params {
                 assembly,
                 gerp_end_trunc_cutoff: 180.0,
                 use_gerp_end_trunc: true,
+                run_splice_predictions: true,
                 ..Params::default()
             },
         }
@@ -164,7 +172,9 @@ pub fn annotate(
     let three_utr = check_3utr(tr, vf);
     let other_lof = tva.has("stop_gained") || tva.has("frameshift_variant");
     let vep_splice_lof = tva.has("splice_acceptor_variant") || tva.has("splice_donor_variant");
-    let lof_position: i64 = -1;
+    let genic = !(tva.has("upstream_gene_variant") || tva.has("downstream_gene_variant"));
+    let mut loftee_splice_lof = false;
+    let mut lof_position: i64 = -1;
     state.note(|| {
         format!(
             "transcript {} {} strand {}, coding region {:?}-{:?}, cDNA coding {:?}-{:?}, {} exons, cds_start_NF {:?}, cds_end_NF {:?}",
@@ -183,11 +193,61 @@ pub fn annotate(
         format!("stop/frameshift {other_lof}, VEP splice {vep_splice_lof}, 5' UTR {five_utr}, 3' UTR {three_utr}")
     });
 
-    // 222-234 (splice predictions, 172-220, are off on grch38)
+    // 185-234 (master; grch38 172-220): splice predictions
+    if params.run_splice_predictions && genic && !(five_utr || three_utr || other_lof) {
+        let Some(models) = res.splice_models() else {
+            return Err(ResourceError(
+                "splice predictions need LOFTEE's tables (--loftee-path, or --no-splice-predictions)"
+                    .to_string(),
+            ));
+        };
+        let ctx = crate::splice::Ctx {
+            tr,
+            vf,
+            tva,
+            res,
+            models,
+            params: &params.splice,
+            conservation: res.has_conservation(),
+            gerp_dies: params.assembly == Assembly::Grch38
+                && !fixes.is_enabled(Fix::SpliceGerpGrch38),
+        };
+        match crate::splice::predict(&ctx, vep_splice_lof) {
+            Ok(o) => {
+                state.note(|| {
+                    format!(
+                        "splice predictions: LoF {}, filters {:?}, info {:?}",
+                        o.splice_lof, o.filters, o.info
+                    )
+                });
+                info.extend(o.info);
+                filters.extend(o.filters);
+                loftee_splice_lof = o.splice_lof;
+                lof_position = o.lof_position;
+            }
+            Err(Stop::Died(msg)) => {
+                state.note(|| {
+                    format!("splice predictions: the plugin dies ({msg}); VEP writes nothing")
+                });
+                return Ok(Some(LofAnnotation::default()));
+            }
+            Err(Stop::Resource(e)) => return Err(e),
+        }
+    }
+
+    // 236-247
     let confidence = if vep_splice_lof || other_lof {
         Some(Confidence::Hc)
+    } else if loftee_splice_lof {
+        Some(Confidence::Os)
     } else if !params.apply_all {
-        return Ok(Some(LofAnnotation::default()));
+        if params.skip_lof_info {
+            info.clear();
+        }
+        return Ok(Some(LofAnnotation {
+            info,
+            ..LofAnnotation::default()
+        }));
     } else {
         None
     };

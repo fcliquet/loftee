@@ -36,11 +36,14 @@ pub enum Fix {
     /// GRCh37: a whole exon without a `gerp_exons` row summed from the
     /// per-base file, not counted as 0.
     GerpExonsMissing,
+    /// GRCh38 splice predictions: the extended-splice GERP feature from the
+    /// bigWig; upstream passes no file and the plugin dies.
+    SpliceGerpGrch38,
 }
 
 impl Fix {
     /// Every fix, in the order they are listed and written.
-    pub const ALL: [Fix; 12] = [
+    pub const ALL: [Fix; 13] = [
         Fix::AncAllele,
         Fix::AncMultiallelic,
         Fix::MissingResources,
@@ -53,6 +56,7 @@ impl Fix {
         Fix::PercentileUnshifted,
         Fix::GerpExact,
         Fix::GerpExonsMissing,
+        Fix::SpliceGerpGrch38,
     ];
 
     /// The short name used on the command line and in the output header.
@@ -70,6 +74,7 @@ impl Fix {
             Fix::PercentileUnshifted => "percentile-unshifted",
             Fix::GerpExact => "gerp-exact",
             Fix::GerpExonsMissing => "gerp-exons-missing",
+            Fix::SpliceGerpGrch38 => "splice-gerp-grch38",
         }
     }
 
@@ -91,6 +96,9 @@ impl Fix {
             Fix::GerpExact => "GERP_DIST from exact base-level sums, not zoom levels",
             Fix::GerpExonsMissing => {
                 "GRCh37: whole exons missing from gerp_exons summed from the GERP file, not 0"
+            }
+            Fix::SpliceGerpGrch38 => {
+                "GRCh38 splice predictions: GERP per base from the bigWig (upstream dies)"
             }
         }
     }

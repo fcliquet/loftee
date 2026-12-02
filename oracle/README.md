@@ -34,7 +34,7 @@ python3 oracle/resume_chunk.py cut data/oracle37/panel37_chr21_22.vcf 24300 data
 ls data/oracle37/chunks/p37_00?.vcf | xargs -P 8 -I{} oracle/vep/run_oracle_grch37.sh {} data/oracle37/chunks/out
 ```
 
-`master` runs `tabix` once per GERP interval, so the GRCh37 oracle is about 10 times slower than the GRCh38 one: run it in pieces, in parallel. Ensembl 87 has no `Ensembl_canonical` tag, hence `basic` for the panel.
+`SPLICE=1` runs master's default, splice predictions on (outputs `*.grch37s.*`; compare with `loftee compare --info-as-set`). `master` runs `tabix` once per GERP interval, so the GRCh37 oracle is about 10 times slower than the GRCh38 one: run it in pieces, in parallel. Ensembl 87 has no `Ensembl_canonical` tag, hence `basic` for the panel.
 
 Outputs go to `data/` (not in git). The VEP cache (`resources/vep-cache*/homo_sapiens/112_GRCh38`) is production's, copied from helix `references/ensembl-vep-data/`.
 

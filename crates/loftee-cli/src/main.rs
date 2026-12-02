@@ -57,6 +57,7 @@ fn main() -> ExitCode {
         }
         Some("oracle-replay") => oracle_replay(&args[1..]),
         Some("oracle-check-models") => oracle_check_models(&args[1..]),
+        Some("oracle-mes") => report(oracle_mes(&args[1..])),
         Some("annotate") => report(commands::annotate(&args[1..])),
         Some("strip") => report(commands::strip_command(&args[1..])),
         Some("explain") => report(commands::explain(&args[1..])),
@@ -158,4 +159,34 @@ fn oracle_check_models(args: &[String]) -> ExitCode {
             ExitCode::from(2)
         }
     }
+}
+
+/// `loftee oracle-mes LOFTEE_DIR`: MaxEntScan scores of the sequences on
+/// stdin (9-mers: score5, 23-mers: score3), `seq<TAB>score` with every bit
+/// (`{:?}`), or `died`, to check against upstream's Perl.
+fn oracle_mes(args: &[String]) -> Result<(), String> {
+    use std::io::{BufRead, Write};
+    let dir = std::path::PathBuf::from(
+        args.first()
+            .ok_or("usage: loftee oracle-mes LOFTEE_DIR < seqs")?,
+    );
+    let models = loftee_core::splice::SpliceModels::load(&|rel: &str| {
+        std::fs::read_to_string(dir.join(rel)).map_err(|e| format!("{rel}: {e}"))
+    })?;
+    let stdout = std::io::stdout();
+    let mut out = std::io::BufWriter::new(stdout.lock());
+    for line in std::io::stdin().lock().lines() {
+        let s = line.map_err(|e| e.to_string())?;
+        let v = if s.len() == 9 {
+            models.mes_donor(&s)
+        } else {
+            models.mes_acceptor(&s)
+        };
+        match v {
+            Ok(x) => writeln!(out, "{s}\t{x:?}"),
+            Err(_) => writeln!(out, "{s}\tdied"),
+        }
+        .map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }

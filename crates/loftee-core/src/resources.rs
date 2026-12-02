@@ -48,6 +48,17 @@ pub trait Resources {
         Ok(None)
     }
 
+    /// `get_bp_gerp(chrom, pos)` of `master`: the GERP score of one base,
+    /// `None` without a line (undef upstream).
+    fn base_gerp(&self, _chrom: &str, _pos: i64) -> Result<Option<f64>, ResourceError> {
+        Ok(None)
+    }
+
+    /// The splice-prediction tables, if loaded.
+    fn splice_models(&self) -> Option<&crate::splice::SpliceModels> {
+        None
+    }
+
     /// The exact base-level GERP sum (`gerp-exact`), 0 without data.
     fn interval_gerp_exact(&self, chrom: &str, a: i64, b: i64) -> Result<f64, ResourceError>;
 

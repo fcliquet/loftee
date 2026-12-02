@@ -8,6 +8,7 @@
 # Outputs in OUTDIR: <input>.<setting>.vcf and <input>.<setting>.probe.tsv
 # VEP_EXTRA adds VEP options and TAG a suffix to the output names, e.g.
 #   VEP_EXTRA=--hgvs TAG=hgvs run_oracle.sh corrected ...   (production runs --hgvs)
+# LOF_EXTRA adds LOFTEE options, e.g. LOF_EXTRA=,run_splice_predictions:1 TAG=splice
 # Resources come from ../../resources (see resources/README.md).
 set -euo pipefail
 setting=$1; input=$(cd "$(dirname "$2")" && pwd)/$(basename "$2"); outdir=$3; cache=$(cd "$4" && pwd)
@@ -31,5 +32,5 @@ docker run --rm --platform linux/amd64 -e PATH="$path" \
     --gencode_basic --symbol --numbers --biotype --total_length --canonical --ccds --mane \
     --distance 5000 --show_ref_allele --transcript_version --uploaded_allele \
     --dir_plugins /opt/loftee \
-    --plugin LoF,loftee_path:/opt/loftee,human_ancestor_fa:/data/human_ancestor.fa.gz,conservation_file:/data/loftee.sql,gerp_bigwig:/data/gerp_conservation_scores.homo_sapiens.GRCh38.bw \
+    --plugin LoF,loftee_path:/opt/loftee,human_ancestor_fa:/data/human_ancestor.fa.gz,conservation_file:/data/loftee.sql,gerp_bigwig:/data/gerp_conservation_scores.homo_sapiens.GRCh38.bw${LOF_EXTRA:-} \
     --plugin "LoFProbe,/out/$base.$setting.probe.tsv" ${VEP_EXTRA:-}

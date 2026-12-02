@@ -45,6 +45,9 @@ Resources (each overrides the file of the same role in --resources DIR):
   --human-ancestor FILE  human_ancestor.fa.gz (+ .fai, .gzi)
   --fasta FILE           reference FASTA (+ .fai), required (GRCh38.fasta or
                          hs37d5.fa in --resources)
+  --loftee-path DIR      a LOFTEE checkout, for the splice predictions' tables
+                         (maxEntScan/, splice_data/); found in --resources DIR
+                         or DIR/loftee too
 
 Assembly:
   --assembly GRCh38|GRCh37
@@ -68,6 +71,10 @@ Behaviour:
   --gerp-cutoff X        gerp_end_trunc_cutoff (default -58; GRCh37 180)
   --min-intron-size N    min_intron_size (default 15)
   --skip-lof-info        skip_lof_info: no LoF_info (master's option)
+  --splice-predictions, --no-splice-predictions
+                         run_splice_predictions (default: on for GRCh37, as in
+                         master; off for GRCh38, as in the grch38 branch). Needs
+                         --loftee-path
 ";
 
 /// A reader for a path: stdin for `-`, gunzip for `.gz`.
@@ -136,6 +143,7 @@ fn run_annotator(args: &[String], explain: Option<(String, Option<String>)>) -> 
     let mut params = Params::default();
     let mut gerp_cutoff: Option<f64> = None;
     let mut assembly: Option<Assembly> = None;
+    let mut splice_predictions: Option<bool> = None;
     let mut allow_missing = false;
     let mut vep_hgvs: Option<bool> = None;
     let mut threads: usize = 1;
@@ -163,6 +171,9 @@ fn run_annotator(args: &[String], explain: Option<(String, Option<String>)>) -> 
             "--fasta" => paths.reference = Some(value(&mut it, arg)?.into()),
             "--assembly" => assembly = Some(value(&mut it, arg)?.parse()?),
             "--skip-lof-info" => params.skip_lof_info = true,
+            "--loftee-path" => paths.loftee_path = Some(value(&mut it, arg)?.into()),
+            "--splice-predictions" => splice_predictions = Some(true),
+            "--no-splice-predictions" => splice_predictions = Some(false),
             "--allow-missing" => allow_missing = true,
             "--threads" | "-t" => {
                 threads = value(&mut it, arg)?
@@ -222,6 +233,7 @@ fn run_annotator(args: &[String], explain: Option<(String, Option<String>)>) -> 
         paths.conservation = paths.conservation.or(found.conservation);
         paths.human_ancestor = paths.human_ancestor.or(found.human_ancestor);
         paths.reference = paths.reference.or(found.reference);
+        paths.loftee_path = paths.loftee_path.or(found.loftee_path);
     }
     if paths.reference.is_none() {
         return Err(
@@ -296,9 +308,21 @@ fn run_annotator(args: &[String], explain: Option<(String, Option<String>)>) -> 
         min_intron_size: params.min_intron_size,
         check_complete_cds: params.check_complete_cds,
         skip_lof_info: params.skip_lof_info,
+        run_splice_predictions: splice_predictions.unwrap_or(base.run_splice_predictions),
         ..base
     };
     let resources = res.as_resources();
+    if params.run_splice_predictions && resources.splice_models().is_none() {
+        return Err(format!(
+            "splice predictions ({}) need LOFTEE's tables: --loftee-path DIR (a LOFTEE checkout, \
+             with maxEntScan/ and splice_data/), or --no-splice-predictions",
+            if splice_predictions.is_some() {
+                "--splice-predictions"
+            } else {
+                "on by default for GRCh37, as in master"
+            }
+        ));
+    }
     let models = match (&gff3, stored) {
         (Some(gff3), _) => {
             let fetch = |chrom: &str, s: u64, e: u64| -> Result<Vec<u8>, String> {
@@ -327,9 +351,10 @@ fn run_annotator(args: &[String], explain: Option<(String, Option<String>)>) -> 
         (None, Loaded::Files(_)) => unreachable!(),
     };
     let mode_line = format!(
-        "##LoF_mode=<loftee=\"{}\",assembly=\"{}\",fixes=\"{}\",{source}>",
+        "##LoF_mode=<loftee=\"{}\",assembly=\"{}\",splice_predictions=\"{}\",fixes=\"{}\",{source}>",
         env!("CARGO_PKG_VERSION"),
         params.assembly.name(),
+        if params.run_splice_predictions { "on" } else { "off" },
         params.fixes.header_value(),
     );
     let annotator = Annotator {
@@ -393,22 +418,43 @@ pub fn strip_command(args: &[String]) -> Result<(), String> {
     out.flush().map_err(|e| e.to_string())
 }
 
-/// `loftee compare A B [--show N]`: the LoF fields of two files annotated
-/// from the same input, entry by entry. Returns whether they are identical.
+/// `loftee compare A B [--show N] [--info-as-set]`: the LoF fields of two
+/// files annotated from the same input, entry by entry. Returns whether they
+/// are identical. With `--info-as-set`, `LoF_info` entries are compared in
+/// any order: with splice predictions, upstream writes them in Perl's hash
+/// order, which changes from run to run.
 pub fn compare(args: &[String]) -> Result<bool, String> {
     let mut files = Vec::new();
     let mut show = 10usize;
     let mut keyed = false;
+    let mut info_as_set = false;
+    let mut tolerance: Option<f64> = None;
     let mut it = args.iter();
     while let Some(arg) = it.next() {
         match arg.as_str() {
             "--show" => show = it.next().and_then(|v| v.parse().ok()).unwrap_or(10),
             "--keyed" => keyed = true,
+            "--info-as-set" => info_as_set = true,
+            "--tolerance" => {
+                tolerance = Some(
+                    it.next()
+                        .and_then(|v| v.parse().ok())
+                        .ok_or("--tolerance needs a number")?,
+                )
+            }
             f => files.push(f.to_string()),
         }
     }
     let [a, b] = files.as_slice() else {
-        return Err("usage: loftee compare A.vcf B.vcf [--keyed] [--show N]".into());
+        return Err(
+            "usage: loftee compare A.vcf B.vcf [--keyed] [--info-as-set] [--tolerance REL] [--show N]"
+                .into(),
+        );
+    };
+    let sorted_info = |s: &str| -> String {
+        let mut t: Vec<&str> = s.split('&').collect();
+        t.sort_unstable();
+        t.join("&")
     };
     if keyed {
         return compare_keyed(a, b, show);
@@ -435,10 +481,16 @@ pub fn compare(args: &[String]) -> Result<bool, String> {
             entries += 1;
             let mut same = true;
             for k in 0..4 {
-                if ea.1[k] != eb.1[k] {
+                let (fa, fb) = if k == 3 && info_as_set {
+                    (sorted_info(&ea.1[k]), sorted_info(&eb.1[k]))
+                } else {
+                    (ea.1[k].clone(), eb.1[k].clone())
+                };
+                let close = k == 3 && tolerance.is_some_and(|t| info_close(&ea.1[k], &eb.1[k], t));
+                if fa != fb && !close {
                     same = false;
                     field_diffs[k] += 1;
-                    for c in token_changes(&ea.1[k], &eb.1[k]) {
+                    for c in token_changes(&fa, &fb) {
                         *changes.entry(format!("{} {c}", LOF_FIELDS[k])).or_default() += 1;
                     }
                 }
@@ -459,6 +511,32 @@ pub fn compare(args: &[String]) -> Result<bool, String> {
         println!("  {n:>9}  {c}");
     }
     Ok(entries == equal && entries > 0)
+}
+
+/// Whether two `LoF_info` fields hold the same entries, in any order, with
+/// numbers of the same key within `rel` of each other (relative).
+fn info_close(a: &str, b: &str, rel: f64) -> bool {
+    let entries = |s: &str| -> Vec<(String, String)> {
+        let mut v: Vec<(String, String)> = s
+            .split('&')
+            .map(|t| match t.split_once(':') {
+                Some((k, x)) => (k.to_string(), x.to_string()),
+                None => (t.to_string(), String::new()),
+            })
+            .collect();
+        v.sort();
+        v
+    };
+    let (ea, eb) = (entries(a), entries(b));
+    ea.len() == eb.len()
+        && ea.iter().zip(&eb).all(|((ka, xa), (kb, xb))| {
+            ka == kb
+                && (xa == xb
+                    || match (xa.parse::<f64>(), xb.parse::<f64>()) {
+                        (Ok(x), Ok(y)) => (x - y).abs() <= rel * x.abs().max(y.abs()),
+                        _ => false,
+                    })
+        })
 }
 
 /// One record: `CHROM:POS:REF:ALT`, and per CSQ entry (Allele|Feature, LoF fields).

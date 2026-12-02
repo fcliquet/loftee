@@ -20,6 +20,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use loftee_core::contig::canonical;
+use loftee_core::splice::SpliceModels;
 use loftee_core::{Assembly, PhyloCsfScores, ResourceError, Resources};
 use loftee_kent::{BigWig, SummarySource};
 
@@ -81,6 +82,9 @@ pub struct ResourcePaths {
     pub human_ancestor: Option<PathBuf>,
     /// Reference FASTA (with `.fai`).
     pub reference: Option<PathBuf>,
+    /// A LOFTEE checkout (`loftee_path`): `maxEntScan/` and `splice_data/`,
+    /// for the splice predictions.
+    pub loftee_path: Option<PathBuf>,
 }
 
 impl ResourcePaths {
@@ -94,6 +98,9 @@ impl ResourcePaths {
             conservation: found(&["loftee.sql", "phylocsf_gerp.sql"]),
             human_ancestor: found(&["human_ancestor.fa.gz"]),
             reference: found(&["GRCh38.fasta", "hs37d5.fa"]),
+            loftee_path: [dir.to_path_buf(), dir.join("loftee")]
+                .into_iter()
+                .find(|d| d.join("maxEntScan/me2x5").exists()),
         }
     }
 }
@@ -117,6 +124,7 @@ pub struct FileResources {
     phylocsf: Option<PhyloCsf>,
     ancestor: Option<(Fasta, NameMap)>,
     reference: Option<(Fasta, NameMap)>,
+    splice: Option<Box<SpliceModels>>,
 }
 
 impl FileResources {
@@ -157,7 +165,20 @@ impl FileResources {
             (Some(t), Some(p)) if t.kind == phylocsf::TableKind::Data => GerpExons::open(p)?,
             _ => None,
         };
+        let splice = paths
+            .loftee_path
+            .as_ref()
+            .map(|dir| {
+                SpliceModels::load(&|rel: &str| {
+                    std::fs::read_to_string(dir.join(rel))
+                        .map_err(|e| format!("{}: {e}", dir.join(rel).display()))
+                })
+                .map(Box::new)
+                .map_err(|e| Error::Format(dir.clone(), e))
+            })
+            .transpose()?;
         Ok(FileResources {
+            splice,
             gerp,
             gerp_exons,
             gerp_memo: Mutex::new(HashMap::new()),
@@ -291,6 +312,26 @@ impl Resources for FileResources {
         }
         memo.insert(key, v);
         Ok(v)
+    }
+
+    fn base_gerp(&self, chrom: &str, pos: i64) -> Result<Option<f64>, ResourceError> {
+        let Some((gerp, names)) = &self.gerp else {
+            return Ok(None);
+        };
+        let Some(name) = names.get(chrom) else {
+            return Ok(None);
+        };
+        match gerp {
+            Gerp::Tabix(t) => t.base(name, pos).map_err(|e| ResourceError(e.to_string())),
+            Gerp::BigWig(bw) => bw
+                .exact_interval_sum(name, pos, pos)
+                .map(Some)
+                .map_err(|e| ResourceError(e.to_string())),
+        }
+    }
+
+    fn splice_models(&self) -> Option<&SpliceModels> {
+        self.splice.as_deref()
     }
 
     fn exon_gerp(&self, transcript: &str, exon_num: i64) -> Result<Option<f64>, ResourceError> {

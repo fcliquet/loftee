@@ -95,4 +95,4 @@ What a pack holds (Ensembl 112 GENCODE basic, 118,684 transcripts: 230 MB, built
 
 ## Splice-prediction data (phase 6)
 
-`maxEntScan/me2x5`, `splicemodels/` (me2x3acc1–9, splice5sequences: a few MB), and `splice_data/`: logistic models (`donor_model.txt`, `acceptor_model.txt`), SVM (`de_novo_donor_SVM/sv.txt` 171 kB, center, scale, misc), donor decoys, and ESE/ESS/ISE/ISS motif lists. All small, so they can be embedded in the binary once their licence is checked.
+`maxEntScan/me2x5`, `splicemodels/` (me2x3acc1–9, splice5sequences: a few MB), and `splice_data/`: logistic models (`donor_model.txt`, `acceptor_model.txt`), SVM (`de_novo_donor_SVM/sv.txt` 171 kB, center, scale, misc), donor decoys, and ESE/ESS/ISE/ISS motif lists. Identical in `grch38` and `master`. loftee reads them from a LOFTEE checkout (`--loftee-path DIR`, or `--resources DIR` holding `maxEntScan/` or a `loftee/` checkout) rather than shipping them: MaxEntScan's terms (Yeo & Burge) are not settled, and every LOFTEE install has them. `resources/grch37/loftee` is a link to `data/upstream/loftee-master`.

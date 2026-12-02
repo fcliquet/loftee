@@ -32,7 +32,7 @@ How loftee proves it gives the LOFTEE plugin's output (2026-11-30). The approach
 | **T3 production** | our existing VEP+LOFTEE BCFs (`*.VEP_GRCh38_112_standard.annotated.bcf`), stripped of the four LoF columns and re-annotated (no VEP run needed): 4,004 LoF rows in the first 36 families, the whole cohort later | real data, the `ghfc` profile with ANC_ALLELE off |
 | **T4 chromosome** | all of chr21 and chr22: every coding SNV and 1-bp indel | geometry at scale |
 | **T5 gnomAD v4.1** | the `vep` INFO of the gnomAD v4.1 exome/genome sites VCFs (VEP 105, GENCODE v39, LOFTEE `grch38` with ancestor, conservation and GERP): millions of LoF annotations, indels included | an independent oracle with ANC_ALLELE working. Needs the Ensembl 105 GFF3; gnomAD's exact LOFTEE parameters are to confirm (upstream #71) |
-| **T6 GRCh37** | `master` on GRCh37: the chr21–22 panel of 24 Ensembl 87 `basic` transcripts (194,155 variants) and 825 ANC_ALLELE targets, through VEP 115 with cache 112_GRCh37 | phase 5 (phase 6 adds splice predictions); passed with `run_splice_predictions:0` on 2026-12-01 (docs/ROADMAP.md) |
+| **T6 GRCh37** | `master` on GRCh37: the chr21–22 panel of 24 Ensembl 87 `basic` transcripts (194,155 variants) and 825 ANC_ALLELE targets, through VEP 115 with cache 112_GRCh37 | phase 5 (phase 6 adds splice predictions); passed with `run_splice_predictions:0` on 2026-12-01, and with master's default `run_splice_predictions:1` on 2026-12-02 (docs/ROADMAP.md) |
 
 ## Two comparison modes
 
@@ -45,7 +45,7 @@ The key is (CHROM, POS, REF, ALT, Feature).
 - `LoF`, `LoF_filter`, `LoF_flags`: exact, order included.
 - `LoF_info`: exact string, entry by entry, with numeric entries parsed and reported separately if a string differs.
 - `GERP_DIST` gets one documented tolerance (|Δ| ≤ 1e−9 relative) **only if** an exact match proves impossible after the kent port, and it must never flip `END_TRUNC`.
-- With splice predictions: `LoF_info` compared as a set.
+- With splice predictions: `LoF_info` compared as a set (`--info-as-set`); `*_DISRUPTION_PROB` may differ in its last digits (upstream sums the logistic model in hash order and is not stable itself), and with macOS's libm MaxEntScan and the SVM may differ by ulps (`--tolerance 1e-12`). Check exactness with the Linux binary.
 - A row LOFTEE writes and we don't, or the reverse, is always a failure.
 
 **Output**: per rule, counts of tested, equal and different rows, the accepted differences with reasons, and a verdict: PROVEN (every case equal on T1–T4 and Mode A on T5), PARTLY PROVEN (accepted differences only), or NOT PROVEN.

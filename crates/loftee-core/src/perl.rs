@@ -37,6 +37,92 @@ pub fn fmt_g15(x: f64) -> String {
     }
 }
 
+/// The number Perl reads from a string: leading whitespace skipped, then
+/// the longest decimal number (`1.5e-3`), `Inf`/`NaN`; 0 if none.
+pub fn numify(s: &str) -> f64 {
+    let t = s.trim_start();
+    let b = t.as_bytes();
+    let mut i = 0;
+    if matches!(b.first(), Some(b'+' | b'-')) {
+        i = 1;
+    }
+    let lower = t[i..].to_ascii_lowercase();
+    let sign = if b.first() == Some(&b'-') { -1.0 } else { 1.0 };
+    if lower.starts_with("inf") {
+        return sign * f64::INFINITY;
+    }
+    if lower.starts_with("nan") {
+        return f64::NAN;
+    }
+    let digits = |i: &mut usize| {
+        let start = *i;
+        while *i < b.len() && b[*i].is_ascii_digit() {
+            *i += 1;
+        }
+        *i - start
+    };
+    let mut n = digits(&mut i);
+    if i < b.len() && b[i] == b'.' {
+        i += 1;
+        n += digits(&mut i);
+    }
+    if n == 0 {
+        return 0.0;
+    }
+    if i < b.len() && (b[i] == b'e' || b[i] == b'E') {
+        let mut j = i + 1;
+        if matches!(b.get(j), Some(b'+' | b'-')) {
+            j += 1;
+        }
+        if digits(&mut j) > 0 {
+            i = j;
+        }
+    }
+    t[..i].parse().unwrap_or(0.0)
+}
+
+/// Perl's `substr($s, $offset)` / `substr($s, $offset, $length)`
+/// (`Perl_translate_substr_offsets`): a negative offset counts from the
+/// end, a negative length leaves that many characters off the end, a range
+/// partly outside the string is clipped, and an offset past the end (or a
+/// range wholly before the start) gives `undef`, here `None`.
+pub fn substr(s: &str, offset: i64, length: Option<i64>) -> Option<&str> {
+    let cur = s.len() as i64;
+    let mut p1 = offset;
+    if offset < 0 && cur > 0 {
+        p1 = offset + cur;
+    }
+    if p1 > cur {
+        return None;
+    }
+    let mut p2 = match length {
+        None => cur,
+        Some(l) if l < 0 => cur + l,
+        Some(l) if p1 < 0 => p1 + l,
+        Some(l) => cur.min(p1 + l),
+    };
+    if p2 < 0 {
+        if p1 < 0 {
+            return None;
+        }
+        p2 = 0;
+    } else if p1 < 0 {
+        p1 = 0;
+    }
+    if p2 < p1 {
+        p2 = p1;
+    }
+    if p2 > cur {
+        p2 = cur;
+    }
+    s.get(p1 as usize..p2 as usize)
+}
+
+/// [`substr`] where Perl's `undef` reads as the empty string.
+pub fn substr_or_empty(s: &str, offset: i64, length: Option<i64>) -> &str {
+    substr(s, offset, length).unwrap_or("")
+}
+
 /// Drops trailing zeros after a decimal point, and the point if nothing is left.
 fn strip_zeros(s: &str) -> &str {
     if s.contains('.') {
@@ -74,6 +160,46 @@ mod tests {
         assert_eq!(fmt_g15(0.0001), "0.0001");
         assert_eq!(fmt_g15(1.5e-7), "1.5e-07");
         assert_eq!(fmt_g15(-2.5e100), "-2.5e+100");
+    }
+
+    #[test]
+    fn numify_as_perl() {
+        assert_eq!(numify("   1.4359596e-01"), 0.14359596);
+        assert_eq!(numify("-1.23\n"), -1.23);
+        assert_eq!(numify("NA"), 0.0);
+        assert_eq!(numify("3abc"), 3.0);
+        assert_eq!(numify("1e"), 1.0);
+        assert_eq!(numify(".5"), 0.5);
+        assert_eq!(numify(""), 0.0);
+    }
+
+    #[test]
+    fn substr_as_perl() {
+        // perl 5.34: substr("abc", ...) for each (offset, length)
+        let cases: [(i64, Option<i64>, Option<&str>); 17] = [
+            (-5, None, Some("abc")),
+            (-5, Some(3), Some("a")),
+            (-3, None, Some("abc")),
+            (3, None, Some("")),
+            (4, None, None),
+            (5, None, None),
+            (1, Some(-1), Some("b")),
+            (1, Some(-5), Some("")),
+            (-2, Some(-1), Some("b")),
+            (-4, Some(2), Some("a")),
+            (-4, Some(-3), Some("")),
+            (0, Some(0), Some("")),
+            (3, Some(0), Some("")),
+            (4, Some(0), None),
+            (2, Some(10), Some("c")),
+            (-10, Some(8), Some("a")),
+            (-10, Some(6), None),
+        ];
+        for (o, l, want) in cases {
+            assert_eq!(substr("abc", o, l), want, "substr(abc, {o}, {l:?})");
+        }
+        assert_eq!(substr("", -3, None), Some(""));
+        assert_eq!(substr("", 0, Some(3)), Some(""));
     }
 
     #[test]

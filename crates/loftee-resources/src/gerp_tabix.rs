@@ -125,12 +125,39 @@ impl GerpTabix {
     /// bases from `a` to `b` (swapped if reversed), in file order; 0 for a
     /// chromosome the index does not know.
     pub fn interval_sum(&self, chrom: &str, a: i64, b: i64) -> Result<f64, Error> {
-        let (lo, hi) = (a.min(b), a.max(b));
+        let mut sum = 0.0f64;
+        self.scan(chrom, a.min(b), a.max(b), |v| {
+            sum += v.map(perl_number).unwrap_or(0.0)
+        })?;
+        Ok(sum)
+    }
+
+    /// `get_bp_gerp_tabix(chrom, pos)`: the third column of the base's line,
+    /// `None` without a line (or without a third column).
+    pub fn base(&self, chrom: &str, pos: i64) -> Result<Option<f64>, Error> {
+        let mut out = None;
+        self.scan(chrom, pos, pos, |v| {
+            if out.is_none() {
+                out = Some(v.map(perl_number));
+            }
+        })?;
+        Ok(out.flatten())
+    }
+
+    /// Calls `f` with the third column of every line from `lo` to `hi`, in
+    /// file order.
+    fn scan(
+        &self,
+        chrom: &str,
+        lo: i64,
+        hi: i64,
+        mut f: impl FnMut(Option<&str>),
+    ) -> Result<(), Error> {
         let Some(linear) = self.linear.get(chrom) else {
-            return Ok(0.0);
+            return Ok(());
         };
         if hi < 1 || linear.is_empty() {
-            return Ok(0.0);
+            return Ok(());
         }
         // tabix's 16 kb windows are 0-based; an empty window holds 0
         let w = (((lo.max(1) - 1) >> 14) as usize).min(linear.len() - 1);
@@ -150,7 +177,6 @@ impl GerpTabix {
         );
         let io = |e| Error::io(&self.path, e);
         std::io::copy(&mut (&mut reader).take(uoff), &mut std::io::sink()).map_err(io)?;
-        let mut sum = 0.0f64;
         let mut line = String::new();
         loop {
             line.clear();
@@ -160,8 +186,8 @@ impl GerpTabix {
             if line.as_bytes().first() == Some(&self.meta) {
                 continue;
             }
-            let mut f = line.trim_end_matches(['\n', '\r']).split('\t');
-            let (Some(c), Some(pos)) = (f.next(), f.next()) else {
+            let mut fields = line.trim_end_matches(['\n', '\r']).split('\t');
+            let (Some(c), Some(pos)) = (fields.next(), fields.next()) else {
                 continue;
             };
             if c != chrom {
@@ -176,9 +202,9 @@ impl GerpTabix {
             if pos > hi {
                 break;
             }
-            sum += f.next().map(perl_number).unwrap_or(0.0);
+            f(fields.next());
         }
-        Ok(sum)
+        Ok(())
     }
 }
 

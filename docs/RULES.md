@@ -111,7 +111,7 @@ The intronic block (13–19) runs for **every** LoF with an `intron_number`, not
 - **Info order**: `GERP_DIST`, `BP_DIST`, then `PERCENTILE` (`grch38` writes PERCENTILE first).
 - PhyloCSF: table `phylocsf_data`, column `exon_number` (630,428 rows; `chr` names, strand and phase as in `phylocsf_summary`, but `end_coordinate` is 0-based like the start: all 630,428 rows are the Ensembl 87 GTF's CDS minus one at both ends, phase equal to the GTF frame. loftee reads it plus one). `max_score` is the best frame; `corresponding_orf_score` equals it in 97% of rows, and 5,770 rows can give PHYLOCSF_UNLIKELY_ORF.
 - `human_ancestor_fa` defaults to `human_ancestor.fa.rz`, so ANC_ALLELE is **on** by default.
-- **`run_splice_predictions` defaults to 1**, so GRCh37 equivalence needs the splice-prediction mode (phase 6). The oracle runs with 0.
+- **`run_splice_predictions` defaults to 1**: loftee does the same for GRCh37 (phase 6; `--no-splice-predictions` turns them off). See [Splice predictions](#splice-predictions-optional).
 - `skip_lof_info` option (`--skip-lof-info`, also offered for GRCh38).
 
 ## Splice predictions (optional)
@@ -119,8 +119,24 @@ The intronic block (13–19) runs for **every** LoF with an `intron_number`, not
 `extended_splice.pl`, `splice_site_scan.pl`, `de_novo_donor.pl`, `svm.pl`, `loftee_splice_utils.pl`, MaxEntScan (`maxEntScan/score3.pl`, `score5.pl`, the `splicemodels/` tables) and `splice_data/` (logistic models, SVM support vectors, ESE/ESS/ISE/ISS motifs).
 - Outputs: `DONOR_DISRUPTING`/`ACCEPTOR_DISRUPTING`, `NON_*_DISRUPTING` filters, `RESCUE_*` filters, `DE_NOVO_DONOR`, and features in `LoF_info`.
 - Konrad calls these experimental (upstream #29, #72), and they are disabled on GRCh38.
-- The features are added by iterating a Perl hash (179, 191, 215), whose order is random per run. For these, compare `LoF_info` as a set.
-- They are behind the "Slice start cannot be greater than slice end" crashes (#31, #102, #114).
+- They run for a genic variant (not upstream/downstream) that is neither UTR (`check_5UTR`/`check_3UTR`, intronic included) nor stop_gained/frameshift (`LoF.pm:186`). So they never change a stop or frameshift call, and `lof_position`, which they set, is never read (the GERP distance only runs for those).
+- What they change:
+  - a VEP splice donor/acceptor variant gets the filter `NON_DONOR_DISRUPTING`/`NON_ACCEPTOR_DISRUPTING` when the model says the site survives, or `RESCUE_DONOR`/`RESCUE_ACCEPTOR` when it is disrupted but a site within 15 bp scores above 8.5 and keeps the frame without a stop: both make it LC;
+  - any other variant (missense, synonymous, intronic...) becomes `OS` when it disrupts a site without rescue, or creates a de novo donor (`DE_NOVO_DONOR`, SVM probability above 0.995) that truncates or extends the exon out of frame or through a stop (upstream #29);
+  - `LoF_info` gets the features on any entry the models looked at, LoF or not.
+- The features are added by iterating a Perl hash (`LoF.pm:193, 205, 229`), whose order is random per run. Compare `LoF_info` as a set (`loftee compare --info-as-set`); loftee writes them in the order the source lists them.
+- `logreg` sums the model's terms in hash order too, so `*_DISRUPTION_PROB` can change in its last digit from one run of upstream to the next (both values seen within one run).
+- Numbers: MaxEntScan, the SVM and the logistic models go through `log` and `exp`. With glibc, as upstream's Perl in the VEP image, loftee's MaxEntScan scores equal upstream's to the last bit on all 262,144 9-mers and 300,000 23-mers; with macOS's libm, 139 of those 562,144 differ by one ulp (9 visible in Perl's 15 digits). Production runs on Linux.
+- Perl details reproduced:
+  - `substr` past either end (undef reads as empty, a negative offset or length counts from the end);
+  - in `check_for_denovo_donor`, a variant at a junction without exon or intron number gets the 0-based index of the first intron it touches, then used as if 1-based (`$introns[$number - 1]`: index −1 is the last intron);
+  - the two junctions are ordered by a string sort (`sort ($ref_junc, $new_junc)`: 1001 before 999);
+  - the branch point regex finds non-overlapping matches (`/g`);
+  - a "SNV" branch for any allele that is neither insertion nor deletion: an MNP replaces one base;
+  - `mutate_seq` takes the allele on the forward strand (`$tva->allele_string`, `REF/ALT`) and reverse-complements the alt on the minus strand;
+  - `$exon->seq->seq` (the next or previous exon, for the codon across the junction) is not upper-cased;
+  - extended-splice GERP uses `get_bp_gerp` (one `tabix` per base, `master`) and is gated on `conservation_file`, not on the GERP file; in the `grch38` branch the same call passes an undefined database.
+- Where upstream dies (Ensembl's "Slice start cannot be greater than slice end", #31, #102, #114; a log of 0; an undefined exon), VEP's `eval` around the plugin swallows it and the row gets no LoF fields. loftee does the same (`Stop::Died`).
 
 ## Upstream issues that matter for a port
 

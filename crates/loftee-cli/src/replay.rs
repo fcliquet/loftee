@@ -123,6 +123,8 @@ pub fn run(opts: &ReplayOptions) -> Result<bool, String> {
         gerp_end_trunc_cutoff: opts
             .gerp_end_trunc_cutoff
             .unwrap_or(base.gerp_end_trunc_cutoff),
+        // the golden sets are made without splice predictions
+        run_splice_predictions: false,
         ..base
     };
     let mut all_ok = true;

@@ -7,7 +7,7 @@ Roadmap for loftee, written 2026-11-30 before any code. Each phase ends at a gat
 - [x] Create the private GitHub repository `fcliquet/loftee` (2026-11-30)
 - [x] Rust workspace (crates in [Design](DESIGN.md)), GitHub Actions: fmt, clippy, unit tests; large test data outside git (2026-11-30)
 - [x] LICENSE: Apache-2.0 (LOFTEE `grch38` is Apache-2.0, `master` MIT), upstream notices in NOTICE (2026-11-30)
-- [ ] Check the MaxEntScan terms (phase 6 only)
+- [x] MaxEntScan terms: not settled, so loftee does not ship its tables; they are read from a LOFTEE checkout (`--loftee-path`), as upstream reads them from `loftee_path` (2026-12-02)
 - [x] Pin the reference: see [REFERENCE.md](REFERENCE.md) (2026-11-30)
 - [x] Resources in `resources/` (not in git): GERP bigWig, `human_ancestor.fa.gz` (+fai, gzi), `loftee.sql`, production's GRCh38 FASTA, Ensembl 112 GFF3 and GTF; `SHA256SUMS` committed (2026-11-30)
 
@@ -104,13 +104,18 @@ Roadmap for loftee, written 2026-11-30 before any code. Each phase ends at a gat
 - [x] Panel chr21–22 (24 transcripts, 194,155 variants, 418,272 LoF rows): replay 418,272 of 418,272 equal (0 of 19,225 intron motifs differ); Mode A 1,217,345 of 1,217,345 entries equal in compat; canary: cutoff 181 flips 72 rows to END_TRUNC, 179 flips 21 back (the `<= 180` boundary is exercised), `min_intron_size` 80 adds SMALL_INTRON to 246 rows (the panel's shortest intron is 52 bp, so 15→16 cannot bite). Defaults: 167,134 entries move PHYLOCSF_TOO_SHORT to the flags (`phylocsf-flag`); `phylocsf-exon-match` gives scores to 2,835 of them (97 become PHYLOCSF_UNLIKELY_ORF); no LoF or filter changes. Fixtures: `modeA37_panel_every50` (3,884 records), `modeA37_anc_targets`, golden `anc37_targets` (2026-12-01)
 - Found on the panel: `phylocsf_data`'s `end_coordinate` is 0-based (all 630,428 rows are the GTF CDS minus one at both ends), unlike `phylocsf_summary`; read plus one, or `phylocsf-exon-match` finds no row by coordinates.
 - Note: the GRCh37 copy on Maestro lacks `NO_EXON_NUMBER` (5de737f, docs/REFERENCE.md); loftee follows `master` HEAD, as the oracle does.
-- [ ] Note: `master` turns splice predictions **on** by default, so full GRCh37 equality needs phase 6. Until then, compare with `run_splice_predictions:0`.
+- [x] `master` turns splice predictions **on** by default: done in phase 6, on by default for GRCh37 too (2026-12-02)
 
 ## Phase 6: splice predictions (OS, optional)
 
-- [ ] MaxEntScan score5/score3 port (check against `score5.pl`/`score3.pl` on every 9-mer/23-mer of the panel)
-- [ ] Extended splice (logistic models, motifs), rescue scan, de novo donor SVM
-- [ ] Compare `LoF_info` as a set (Perl hash order); reproduce or fix the "slice start > slice end" cases
+- [x] MaxEntScan score5/score3 port (`loftee-core::splice`, `loftee oracle-mes`): on all 262,144 9-mers and 300,000 23-mers, every score equals upstream's Perl to the last bit with glibc (the Linux binary in the oracle image); macOS's libm differs by one ulp on 139 (2026-12-02)
+- [x] Extended splice (logistic models, motifs, branch point, GERP per base), rescue/cryptic scan, de novo donor SVM, with upstream's Perl quirks (`substr` past the ends, a 0-based intron index used as 1-based, string sort of junctions, non-overlapping branch-point matches); tables read from a LOFTEE checkout (`--loftee-path`, or found in `--resources`); `--splice-predictions`/`--no-splice-predictions`, default as upstream (GRCh37 on, GRCh38 off) (2026-12-02)
+- [x] `loftee compare --info-as-set` (upstream writes the features in Perl's hash order) and `--tolerance REL` (2026-12-02)
+- [x] GRCh37 panel chr21–22 with predictions on (`SPLICE=1 oracle/vep/run_oracle_grch37.sh`, 194,155 variants): Mode A in compat, LoF, LoF_filter and LoF_flags equal on all 1,217,345 entries; `LoF_info` equal as a set except, with the Linux binary, 839 `*_DISRUPTION_PROB` values in their last digits: `logreg` sums in hash order, and upstream itself writes 316 of its 7,125 distinct feature sets with two or more probabilities. With the macOS binary, 1,887, all within 2.6e-13 (libm). No row died in the oracle. Effect on the panel: 1,826 `OS`, HC 395,511 → 395,223 and LC 22,761 → 23,053 (filters NON_DONOR_DISRUPTING 36, NON_ACCEPTOR_DISRUPTING 15, RESCUE_ACCEPTOR 238, RESCUE_DONOR 10), LoF_info on 180,209 more non-LoF entries. Defaults change nothing in the predictions (2026-12-02)
+- [x] GRCh37 ANC_ALLELE targets with predictions on (825 splice SNVs, 4,043 entries): LoF, LoF_filter and LoF_flags equal on all; `LoF_info` equal as a set but for 30 last-digit probability/MES values on macOS (none beyond 1e-12) (2026-12-02)
+- [x] GRCh38 (`grch38` branch with `run_splice_predictions:1`, smoke set, 1,503 records): the extended-splice GERP lookup gets no bigWig and the plugin dies (`-bigwig argument required`) on every variant whose site needs a base; VEP writes nothing for those rows. Compat reproduces it (4,921 of 4,921 entries); fix `splice-gerp-grch38` reads the base from the bigWig (269 LoF entries instead of 184) (2026-12-02)
+- [x] "Slice start cannot be greater than slice end" and other deaths: the row gets no LoF fields, as VEP's `eval` leaves it (`Stop::Died`); none on the GRCh37 panel
+- [x] Fixtures: `modeA37s_smoke`, `modeA37s_panel_every50` (3,884 records), `modeA38s_smoke`; `mode_a.rs` compares them with `--info-as-set --tolerance 1e-12`
 
 ## Phase 7: extras (not decided)
 

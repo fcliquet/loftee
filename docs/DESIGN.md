@@ -25,7 +25,7 @@ Compute is not the reason. VEP itself dominated, and LOFTEE's own cost is mostly
 | `loftee-resources` | Readers for the original files (bigWig, bgzip FASTA + fai/gzi, SQLite) and for the packed formats, behind one `Resources` trait. Also the `pack` builders |
 | `loftee-kent` | A faithful port of the kent `bbiSummaryArrayExtended` path used by `Bio::DB::BigWig` summaries (zoom choice, overlap weighting), tested against the original. See [GERP](RESOURCES.md) |
 | `loftee-io` | VCF/BCF in and out (`noodles` or `rust-htslib`), CSQ parsing from the header's `Format:` list, CSQ writing with VEP's escaping |
-| `loftee-splice` | Later: MaxEntScan, the logistic and SVM models, the de novo donor and rescue scans |
+| `loftee-core::splice` | MaxEntScan, the logistic and SVM models, the de novo donor and rescue scans; the tables are read from a LOFTEE checkout (`--loftee-path`) |
 | `loftee-cli` | The commands below |
 
 ## Input/output contract
@@ -72,6 +72,7 @@ Two kinds of choice are kept apart:
 | `percentile-unshifted` | with VEP `--hgvs`, PERCENTILE of an indel comes from its 3′-shifted copy (the shift VEP makes for HGVSp stays cached), while GERP_DIST uses the variant itself; without `--hgvs`, from the variant. The same input gives two answers | PERCENTILE from the variant's own position, as GERP. `--compat` reads `--hgvs` from the input's `##VEP-command-line` (or `--vep-hgvs yes/no`) | 662 of 25.7 M CSQ entries in 36 production families |
 | `gerp-exact` | GERP_DIST is `length × mean` of one kent summary, exact below 80 bp, read from zoom levels above: off by up to hundreds on long exons | exact base-level sums from the bigWig's base records (equal to the Perl probe's exact sums on all 1,230 oracle intervals), cutoff −58 kept. GRCh37 sums are exact already | T2+T4: 73,501 rows lose END_TRUNC, 1,671 gain it; production (36 families): 14 of 480 lose it, 1 gains it |
 | `gerp-exons-missing` | GRCh37: a whole exon downstream of the variant is read from `gerp_exons`; a transcript without rows adds 0 per exon (undef in Perl) | the exon's sum from the per-base GERP file, which is what the table holds (579 of 579 exons checked) | 55 of 81,787 Ensembl 87 coding transcripts have no rows |
+| `splice-gerp-grch38` | GRCh38 with `run_splice_predictions:1`: the extended-splice GERP feature calls `get_interval_gerp` with no bigWig (`$cache->{gerp_database}`, a `master` field), so the plugin dies (`-bigwig argument required`) and VEP writes nothing for the row | GERP per base from the bigWig | every GRCh38 variant at an extended splice site that changes a base of it, when splice predictions are on |
 
 ### Not changed by default (design choices, not bugs)
 
@@ -81,7 +82,7 @@ These are kept as upstream, with an option where an alternative makes sense:
 - UTR-only exons in the GERP loop.
 - The −58 cutoff.
 - The frameshift position taken at the variant, not at the new stop codon (option `--frameshift-ptc`, later).
-- Splice predictions off (experimental upstream).
+- Splice predictions as upstream: on for GRCh37 (`master`), off for GRCh38 (`grch38`); `--splice-predictions`/`--no-splice-predictions` override. Their tables are read from a LOFTEE checkout, not shipped.
 
 **GERP default, decided 2026-12-01: exact sums, cutoff −58 kept** (`gerp-exact`). The approximation's error is no constant offset (exact minus approximate on rows failing the 50-bp rule: median +10.7, 5–95% −12.8 to +210.8 on T2+T4), so no cutoff on exact sums reproduces the plugin's calls better than −58 itself: the best-agreeing one is −55.3 on T2+T4 and −58.6 on production. Keeping −58 stays on the original calibration with the correct values. A real re-derivation would need an outcome (gnomAD frequency depletion, ClinVar), and upstream does not document how −58 was chosen.
 
